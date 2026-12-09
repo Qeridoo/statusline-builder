@@ -762,3 +762,102 @@ test('loading a script with the limit log switches the checkbox on', () => {
   assert.equal(byId.get('usage-log').checked, true);
   assert.equal(byId.get('usage-log-path').value, '~/x.jsonl');
 });
+
+// ---- hosted in an editor webview (vibe-code) ----
+
+function bootHosted(host = {}) {
+  const ctx = makeSandbox();
+  const posted = [];
+  const messageListeners = [];
+  ctx.sandbox.STATUSLINE_HOST = { name: 'vibe-code', os: 'windows', installPath: 'C:/Users/a/.claude/statusline.js', ...host };
+  ctx.sandbox.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message) });
+  ctx.sandbox.addEventListener = (type, fn) => { if (type === 'message') messageListeners.push(fn); };
+  ctx.sandbox.btoa = btoa;
+  runInNewContext(buildBundle(), ctx.sandbox);
+  return { ...ctx, posted, deliver: data => messageListeners.forEach(fn => fn({ data })) };
+}
+
+test('without a host the manual install steps stay and the install button is hidden', () => {
+  const { byId } = boot();
+  assert.equal(byId.get('host-install').hidden, true);
+  assert.equal(byId.get('manual-install').hidden, false);
+  assert.equal(byId.get('os-switch').hidden, false);
+});
+
+test('hosted: the manual install steps give way to one install button', () => {
+  const { byId } = bootHosted();
+  assert.equal(byId.get('host-install').hidden, false);
+  assert.equal(byId.get('manual-install').hidden, true);
+  assert.equal(byId.get('os-switch').hidden, true);
+  assert.equal(byId.get('install-path-field').hidden, true);
+  assert.equal(byId.get('host-target').textContent, 'C:/Users/a/.claude/statusline.js');
+});
+
+test('hosted: the install button sends the script and the settings extras, never a command', () => {
+  const { byId, posted } = bootHosted();
+  byId.get('host-install-btn').fire('click');
+  const install = posted.find(m => m.type === 'install');
+  assert.ok(install, 'no install message');
+  assert.match(install.script, /^#!\/usr\/bin\/env node/);
+  assert.equal(typeof install.statusLine, 'object');
+  assert.equal('command' in install.statusLine, false);
+});
+
+test('hosted: the answer from the host shows under the button', () => {
+  const { byId, deliver } = bootHosted();
+  byId.get('host-install-btn').fire('click');
+  deliver({ type: 'installed', ok: true, scriptPath: 'C:/Users/a/.claude/statusline.js', backups: ['statusline.js.bak-20261209-101500'] });
+  const status = () => byId.get('host-install-status').textContent;
+  assert.match(status(), /C:\/Users\/a\/\.claude\/statusline\.js/);
+  assert.match(status(), /bak-20261209-101500/);
+  deliver({ type: 'installed', ok: false, error: 'settings.json is not valid JSON' });
+  assert.match(status(), /settings\.json is not valid JSON/);
+});
+
+test('hosted: every change goes to the host instead of localStorage', () => {
+  const { byId, posted, store } = bootHosted();
+  byId.get('clear-all').fire('click');
+  const states = posted.filter(m => m.type === 'state');
+  assert.ok(states.length > 0, 'no state message');
+  assert.equal(states[states.length - 1].state.segments.length, 0);
+  assert.equal(store.size, 0);
+});
+
+test('hosted: the state the host kept comes back', () => {
+  const first = bootHosted();
+  first.byId.get('clear-all').fire('click');
+  const saved = first.posted.filter(m => m.type === 'state').pop().state;
+  const second = bootHosted({ state: saved, stateAt: 100 });
+  assert.equal(rowCount(second.byId), 0);
+});
+
+test('hosted: a newer installed builder script wins over the kept state', () => {
+  const hosted = bootHosted({ state: { segments: [] }, stateAt: 100, installed: { script: twoSegmentScript, mtime: 200 } });
+  assert.equal(rowCount(hosted.byId), 2);
+});
+
+test('hosted: an older installed script or a foreign one leaves the kept state alone', () => {
+  const older = bootHosted({ state: { segments: [] }, stateAt: 300, installed: { script: twoSegmentScript, mtime: 200 } });
+  assert.equal(rowCount(older.byId), 0);
+  const foreign = bootHosted({ state: { segments: [] }, stateAt: 100, installed: { script: '#!/bin/bash\necho hi\n', mtime: 200 } });
+  assert.equal(rowCount(foreign.byId), 0);
+});
+
+test('hosted: copying goes through the host', async () => {
+  const { byId, posted, clipboard } = bootHosted();
+  byId.get('copy').fire('click');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(posted.some(m => m.type === 'copy' && /^#!\/usr\/bin\/env node/.test(m.text)), 'no copy message');
+  assert.equal(clipboard.length, 0);
+});
+
+test('hosted: a download is handed to the host to save', async () => {
+  const { byId, posted, anchors } = bootHosted();
+  byId.get('download').fire('click');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const save = posted.find(m => m.type === 'save');
+  assert.ok(save, 'no save message');
+  assert.equal(save.name, 'statusline.js');
+  assert.match(Buffer.from(save.base64, 'base64').toString('utf8'), /^#!\/usr\/bin\/env node/);
+  assert.equal(anchors.length, 0);
+});

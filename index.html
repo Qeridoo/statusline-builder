@@ -835,14 +835,14 @@ button, select, input, textarea { font: inherit; color: inherit; }
         <div class="install__top">
           <h3 class="panel__title" data-i18n="install.title">Install</h3>
           <span class="panel__spacer"></span>
-          <div class="os-switch" role="group" aria-label="Operating system">
+          <div class="os-switch" id="os-switch" role="group" aria-label="Operating system">
             <button class="os" type="button" data-os="windows">Windows</button>
             <button class="os" type="button" data-os="macos">macOS</button>
             <button class="os" type="button" data-os="linux">Linux</button>
           </div>
         </div>
 
-        <label class="field control install__path">
+        <label class="field control install__path" id="install-path-field">
           <span data-i18n="install.path">Target path</span>
           <input type="text" id="install-path" spellcheck="false" />
         </label>
@@ -857,6 +857,14 @@ button, select, input, textarea { font: inherit; color: inherit; }
         </label>
         <p class="hint" data-i18n-html="install.usageLogHint"></p>
 
+        <div id="host-install" hidden>
+          <p class="hint" data-i18n-html="host.intro"></p>
+          <p class="hint"><code id="host-target"></code></p>
+          <button class="btn btn--primary install__btn" type="button" id="host-install-btn" data-i18n="host.install">Install</button>
+          <p class="hint" id="host-install-status" role="status"></p>
+        </div>
+
+        <div id="manual-install">
         <p class="hint" data-i18n-html="install.step1"></p>
         <button class="btn btn--primary install__btn" type="button" id="copy-script" data-i18n="install.copyScript">Copy script</button>
 
@@ -870,6 +878,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 
         <p class="hint" data-i18n-html="install.step4"></p>
         <textarea class="code code--line" id="verify-command" spellcheck="false" readonly aria-label="Verify command"></textarea>
+        </div>
       </div>
     </div>
   </section>
@@ -1145,6 +1154,12 @@ const STRINGS = {
     'cheat.pngFailed': '{message} SVG herunterladen funktioniert als Ausweichweg.',
 
     'install.title': 'Installation',
+    'host.intro': 'Ein Klick schreibt das Skript in diese Datei und trägt es in die <code>settings.json</code> daneben ein. Was sich dabei ändert, wird vorher gesichert.',
+    'host.install': 'Installieren',
+    'host.installing': 'Wird installiert …',
+    'host.installed': 'Installiert nach {path}. Die Zeile erscheint beim nächsten Neuzeichnen.',
+    'host.backup': ' Sicherung: {files}.',
+    'host.failed': 'Nicht installiert: {message}',
     'install.path': 'Zielpfad',
     'install.usageLog': 'Rate-Limits mitschreiben',
     'install.usageLogPath': 'Log-Datei',
@@ -1308,6 +1323,12 @@ const STRINGS = {
     'cheat.pngFailed': '{message} Downloading the SVG works as a fallback.',
 
     'install.title': 'Install',
+    'host.intro': 'One click writes the script to this file and adds it to the <code>settings.json</code> next to it. Whatever this changes is backed up first.',
+    'host.install': 'Install',
+    'host.installing': 'Installing …',
+    'host.installed': 'Installed to {path}. The line shows on the next redraw.',
+    'host.backup': ' Backup: {files}.',
+    'host.failed': 'Not installed: {message}',
     'install.path': 'Target path',
     'install.usageLog': 'Log the rate limits',
     'install.usageLogPath': 'Log file',
@@ -3875,6 +3896,61 @@ function generateSettingsSnippet(installPath, os, config) {
   return JSON.stringify({ statusLine }, null, 2);
 }
 
+// ---------- src/host.js ----------
+// The builder runs as a plain web page, or inside an editor that hosts it in a
+// webview (vibe-code). A host announces itself by setting STATUSLINE_HOST
+// before the bundle runs, and takes messages through acquireVsCodeApi(). With
+// both in place the builder keeps its state with the host and installs through
+// it; without them nothing here changes the page.
+
+
+const HOST_OSES = ['windows', 'macos', 'linux'];
+// The settings keys the builder decides on. The host builds the command itself.
+const HOST_EXTRAS = ['refreshInterval', 'hideVimModeIndicator', 'padding'];
+
+let hostApi = null;
+
+function hostInfo() {
+  const raw = globalThis.STATUSLINE_HOST;
+  if (!raw || typeof raw !== 'object' || typeof globalThis.acquireVsCodeApi !== 'function') return null;
+  const installed = raw.installed && typeof raw.installed === 'object' && typeof raw.installed.script === 'string'
+    ? { script: raw.installed.script, mtime: Number(raw.installed.mtime) || 0 }
+    : null;
+  return {
+    name: typeof raw.name === 'string' && raw.name ? raw.name : 'host',
+    os: HOST_OSES.indexOf(raw.os) !== -1 ? raw.os : 'windows',
+    installPath: typeof raw.installPath === 'string' ? raw.installPath : '',
+    state: raw.state && typeof raw.state === 'object' ? raw.state : null,
+    stateAt: Number(raw.stateAt) || 0,
+    installed
+  };
+}
+
+// VS Code hands out its API once per page; a second call throws.
+function postToHost(message) {
+  if (!hostInfo()) return false;
+  if (!hostApi) hostApi = globalThis.acquireVsCodeApi();
+  hostApi.postMessage(message);
+  return true;
+}
+
+function onHostMessage(fn) {
+  if (!hostInfo() || typeof globalThis.addEventListener !== 'function') return;
+  globalThis.addEventListener('message', event => {
+    const data = event && event.data;
+    if (data && typeof data === 'object' && typeof data.type === 'string') fn(data);
+  });
+}
+
+function installMessage(config, os, installPath) {
+  const { statusLine } = JSON.parse(generateSettingsSnippet(installPath, os, config));
+  const extras = {};
+  for (const key of HOST_EXTRAS) {
+    if (key in statusLine) extras[key] = statusLine[key];
+  }
+  return { type: 'install', script: generateScript(config), statusLine: extras };
+}
+
 // ---------- src/state.js ----------
 // One state object, one persistence key, one notification channel.
 
@@ -3933,10 +4009,43 @@ function normaliseSeparators(stored, fallback) {
     (typeof given[i] === 'string' ? given[i] : fallback));
 }
 
+// The layout fields a loaded config replaces; everything else (language, tab,
+// install target) stays as the user left it.
+function configToState(config, current) {
+  return {
+    segments: config.segments,
+    separator: config.separator,
+    separators: config.separators,
+    dimSeparator: config.dimSeparator,
+    lineCount: config.lineCount,
+    meterTrack: config.meterTrack,
+    meterElapsed: config.meterElapsed,
+    usageLog: Boolean(config.usageLog),
+    usageLogPath: config.usageLog || (current && current.usageLogPath) || DEFAULT_USAGE_LOG,
+    sort: 'manual'
+  };
+}
+
+// A host keeps the state for us. If the script it found installed is newer
+// than that state and came from this builder, the installed line wins: it was
+// changed elsewhere since, and it is what Claude Code shows right now.
+function hostStored(host) {
+  let stored = host.state ? { ...host.state } : null;
+  if (host.installed && host.installed.mtime > host.stateAt) {
+    try {
+      stored = { ...(stored || {}), ...configToState(parseAnyConfig(host.installed.script), stored) };
+    } catch {
+      // Not a script this builder wrote: nothing to read back.
+    }
+  }
+  return { ...(stored || {}), os: host.os, installPath: host.installPath || INSTALL_PATHS[host.os] };
+}
+
 function load() {
   const base = defaultState();
   try {
-    const stored = JSON.parse(localStorage.getItem(KEY) || 'null');
+    const host = hostInfo();
+    const stored = host ? hostStored(host) : JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!stored) return base;
     if (LANGS.indexOf(stored.lang) === -1) stored.lang = base.lang;
     const separator = typeof stored.separator === 'string' ? stored.separator : base.separator;
@@ -3975,6 +4084,10 @@ function subscribe(fn) {
 
 function commit() {
   const current = getState();
+  if (postToHost({ type: 'state', state: current })) {
+    listeners.forEach(fn => fn(current));
+    return;
+  }
   try {
     localStorage.setItem(KEY, JSON.stringify(current));
   } catch {
@@ -4133,7 +4246,21 @@ function inIframe() {
   }
 }
 
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
 function downloadBlob(blob, filename) {
+  // A webview cannot download; the host asks where to save instead.
+  if (hostInfo()) {
+    blobToBase64(blob).then(base64 => postToHost({ type: 'save', name: filename, base64 }));
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -4156,12 +4283,14 @@ async function copyText(text, button, node) {
   if (!button.dataset.label) button.dataset.label = button.textContent;
   const original = button.dataset.label;
 
-  let ok = false;
-  try {
-    await navigator.clipboard.writeText(text);
-    ok = true;
-  } catch {
-    ok = false;
+  let ok = postToHost({ type: 'copy', text });
+  if (!ok) {
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      ok = false;
+    }
   }
   if (!ok && node) {
     // Clipboard API needs a permission the artifact sandbox may withhold.
@@ -4180,18 +4309,7 @@ async function copyText(text, button, node) {
 
 function importConfig(text) {
   const config = parseAnyConfig(text);
-  patch({
-    segments: config.segments,
-    separator: config.separator,
-    separators: config.separators,
-    dimSeparator: config.dimSeparator,
-    lineCount: config.lineCount,
-    meterTrack: config.meterTrack,
-    meterElapsed: config.meterElapsed,
-    usageLog: Boolean(config.usageLog),
-    usageLogPath: config.usageLog || getState().usageLogPath,
-    sort: 'manual'
-  });
+  patch(configToState(config, getState()));
   return config;
 }
 
@@ -4207,7 +4325,7 @@ function mountExport(dom, rebuild) {
 
   dom.download.addEventListener('click', () => {
     download(getState().tab, dom.out.value);
-    if (inIframe()) {
+    if (!hostInfo() && inIframe()) {
       // Nothing in the page can lift a sandbox download block, so fall straight
       // through to the path that always works: select the text for copying.
       try {
@@ -4299,10 +4417,40 @@ function mountExport(dom, rebuild) {
 
   dom.installPath.addEventListener('input', () => patch({ installPath: dom.installPath.value }));
 
+  mountHostInstall(dom);
+
   if (dom.usageLog) {
     dom.usageLog.addEventListener('change', () => patch({ usageLog: dom.usageLog.checked }));
     dom.usageLogPath.addEventListener('input', () => patch({ usageLogPath: dom.usageLogPath.value }));
   }
+}
+
+// Inside a host the four manual steps become one button: the host writes the
+// script and the settings entry itself, to the path it chose.
+function mountHostInstall(dom) {
+  const host = hostInfo();
+  if (dom.hostInstall) dom.hostInstall.hidden = !host;
+  if (dom.manualInstall) dom.manualInstall.hidden = Boolean(host);
+  if (dom.osSwitch) dom.osSwitch.hidden = Boolean(host);
+  if (dom.installPathField) dom.installPathField.hidden = Boolean(host);
+  if (!host || !dom.hostInstallBtn) return;
+
+  dom.hostTarget.textContent = getState().installPath;
+  dom.hostInstallBtn.addEventListener('click', () => {
+    const { os, installPath } = getState();
+    dom.hostInstallStatus.textContent = tt('host.installing');
+    postToHost(installMessage(toConfig(), os, installPath));
+  });
+  onHostMessage(message => {
+    if (message.type !== 'installed') return;
+    if (!message.ok) {
+      dom.hostInstallStatus.textContent = tt('host.failed', { message: String(message.error || '?') });
+      return;
+    }
+    const backups = Array.isArray(message.backups) ? message.backups : [];
+    dom.hostInstallStatus.textContent = tt('host.installed', { path: String(message.scriptPath || '') }) +
+      (backups.length ? tt('host.backup', { files: backups.join(', ') }) : '');
+  });
 }
 
 function renderExport(dom) {
@@ -4613,6 +4761,13 @@ function mount() {
     shellName: document.getElementById('shell-name'),
     copyScript: document.getElementById('copy-script'),
     copyCommand: document.getElementById('copy-command'),
+    hostInstall: document.getElementById('host-install'),
+    manualInstall: document.getElementById('manual-install'),
+    osSwitch: document.getElementById('os-switch'),
+    installPathField: document.getElementById('install-path-field'),
+    hostTarget: document.getElementById('host-target'),
+    hostInstallBtn: document.getElementById('host-install-btn'),
+    hostInstallStatus: document.getElementById('host-install-status'),
     osButtons: Array.from(document.querySelectorAll('.os')),
     langButtons: Array.from(document.querySelectorAll('.lang')),
     snippet: document.getElementById('settings-snippet'),

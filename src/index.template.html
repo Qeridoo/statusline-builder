@@ -137,14 +137,14 @@
         <div class="install__top">
           <h3 class="panel__title" data-i18n="install.title">Install</h3>
           <span class="panel__spacer"></span>
-          <div class="os-switch" role="group" aria-label="Operating system">
+          <div class="os-switch" id="os-switch" role="group" aria-label="Operating system">
             <button class="os" type="button" data-os="windows">Windows</button>
             <button class="os" type="button" data-os="macos">macOS</button>
             <button class="os" type="button" data-os="linux">Linux</button>
           </div>
         </div>
 
-        <label class="field control install__path">
+        <label class="field control install__path" id="install-path-field">
           <span data-i18n="install.path">Target path</span>
           <input type="text" id="install-path" spellcheck="false" />
         </label>
@@ -159,6 +159,14 @@
         </label>
         <p class="hint" data-i18n-html="install.usageLogHint"></p>
 
+        <div id="host-install" hidden>
+          <p class="hint" data-i18n-html="host.intro"></p>
+          <p class="hint"><code id="host-target"></code></p>
+          <button class="btn btn--primary install__btn" type="button" id="host-install-btn" data-i18n="host.install">Install</button>
+          <p class="hint" id="host-install-status" role="status"></p>
+        </div>
+
+        <div id="manual-install">
         <p class="hint" data-i18n-html="install.step1"></p>
         <button class="btn btn--primary install__btn" type="button" id="copy-script" data-i18n="install.copyScript">Copy script</button>
 
@@ -172,6 +180,7 @@
 
         <p class="hint" data-i18n-html="install.step4"></p>
         <textarea class="code code--line" id="verify-command" spellcheck="false" readonly aria-label="Verify command"></textarea>
+        </div>
       </div>
     </div>
   </section>

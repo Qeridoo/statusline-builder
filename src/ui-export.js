@@ -1,7 +1,8 @@
 // Preview rendering, the export panel, and reading an existing status line back in.
 
 import { renderHtml } from './render.js';
-import { getState, patch, toConfig } from './state.js';
+import { getState, patch, toConfig, configToState } from './state.js';
+import { hostInfo, postToHost, onHostMessage, installMessage } from './host.js';
 import { todayLeft, pace, evenBurn } from './derive.js';
 import {
   generateScript, generatePrompt, generateConfigJson, parseAnyConfig,
@@ -133,7 +134,21 @@ export function inIframe() {
   }
 }
 
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
 export function downloadBlob(blob, filename) {
+  // A webview cannot download; the host asks where to save instead.
+  if (hostInfo()) {
+    blobToBase64(blob).then(base64 => postToHost({ type: 'save', name: filename, base64 }));
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -156,12 +171,14 @@ export async function copyText(text, button, node) {
   if (!button.dataset.label) button.dataset.label = button.textContent;
   const original = button.dataset.label;
 
-  let ok = false;
-  try {
-    await navigator.clipboard.writeText(text);
-    ok = true;
-  } catch {
-    ok = false;
+  let ok = postToHost({ type: 'copy', text });
+  if (!ok) {
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      ok = false;
+    }
   }
   if (!ok && node) {
     // Clipboard API needs a permission the artifact sandbox may withhold.
@@ -180,18 +197,7 @@ export async function copyText(text, button, node) {
 
 export function importConfig(text) {
   const config = parseAnyConfig(text);
-  patch({
-    segments: config.segments,
-    separator: config.separator,
-    separators: config.separators,
-    dimSeparator: config.dimSeparator,
-    lineCount: config.lineCount,
-    meterTrack: config.meterTrack,
-    meterElapsed: config.meterElapsed,
-    usageLog: Boolean(config.usageLog),
-    usageLogPath: config.usageLog || getState().usageLogPath,
-    sort: 'manual'
-  });
+  patch(configToState(config, getState()));
   return config;
 }
 
@@ -207,7 +213,7 @@ export function mountExport(dom, rebuild) {
 
   dom.download.addEventListener('click', () => {
     download(getState().tab, dom.out.value);
-    if (inIframe()) {
+    if (!hostInfo() && inIframe()) {
       // Nothing in the page can lift a sandbox download block, so fall straight
       // through to the path that always works: select the text for copying.
       try {
@@ -299,10 +305,40 @@ export function mountExport(dom, rebuild) {
 
   dom.installPath.addEventListener('input', () => patch({ installPath: dom.installPath.value }));
 
+  mountHostInstall(dom);
+
   if (dom.usageLog) {
     dom.usageLog.addEventListener('change', () => patch({ usageLog: dom.usageLog.checked }));
     dom.usageLogPath.addEventListener('input', () => patch({ usageLogPath: dom.usageLogPath.value }));
   }
+}
+
+// Inside a host the four manual steps become one button: the host writes the
+// script and the settings entry itself, to the path it chose.
+function mountHostInstall(dom) {
+  const host = hostInfo();
+  if (dom.hostInstall) dom.hostInstall.hidden = !host;
+  if (dom.manualInstall) dom.manualInstall.hidden = Boolean(host);
+  if (dom.osSwitch) dom.osSwitch.hidden = Boolean(host);
+  if (dom.installPathField) dom.installPathField.hidden = Boolean(host);
+  if (!host || !dom.hostInstallBtn) return;
+
+  dom.hostTarget.textContent = getState().installPath;
+  dom.hostInstallBtn.addEventListener('click', () => {
+    const { os, installPath } = getState();
+    dom.hostInstallStatus.textContent = tt('host.installing');
+    postToHost(installMessage(toConfig(), os, installPath));
+  });
+  onHostMessage(message => {
+    if (message.type !== 'installed') return;
+    if (!message.ok) {
+      dom.hostInstallStatus.textContent = tt('host.failed', { message: String(message.error || '?') });
+      return;
+    }
+    const backups = Array.isArray(message.backups) ? message.backups : [];
+    dom.hostInstallStatus.textContent = tt('host.installed', { path: String(message.scriptPath || '') }) +
+      (backups.length ? tt('host.backup', { files: backups.join(', ') }) : '');
+  });
 }
 
 export function renderExport(dom) {

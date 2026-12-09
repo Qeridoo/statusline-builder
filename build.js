@@ -24,6 +24,7 @@ export const MODULES = [
   'cheatsheet.js',
   'runtime.js',
   'generate.js',
+  'host.js',
   'state.js',
   'ui-export.js',
   'ui.js'
