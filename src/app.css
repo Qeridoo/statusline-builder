@@ -523,6 +523,11 @@ button, select, input, textarea { font: inherit; color: inherit; }
   gap: 7px;
 }
 
+/* The manual steps keep being flex items of .install; the host block is a
+   column of its own, shown instead of them when an editor hosts the page. */
+#manual-install { display: contents; }
+#host-install { display: flex; flex-direction: column; gap: 7px; }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
