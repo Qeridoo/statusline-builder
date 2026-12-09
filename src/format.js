@@ -56,9 +56,26 @@ export function fmtCountdown(resetsAtMs, nowMs) {
   return target - now <= 0 ? 'now' : fmtDuration(target - now);
 }
 
+// Takes seconds. Zero or less means the timer has run out, which for the
+// prompt cache reads "cold"; the last minute counts down in seconds.
+export function fmtTimer(seconds, opts = {}) {
+  const v = Number(seconds);
+  if (!Number.isFinite(v)) return null;
+  if (v <= 0) return opts.coldLabel || 'cold';
+  if (v < 60) return Math.ceil(v) + 's';
+  return fmtDuration(v * 1000);
+}
+
 export function fmtCurrency(usd) {
   const v = Number(usd);
   return Number.isFinite(v) ? '$' + v.toFixed(2) : null;
+}
+
+// Round amounts stay round — a $50 limit reads "$50", not "$50.00".
+export function fmtMoney(usd) {
+  const v = Number(usd);
+  if (!Number.isFinite(v)) return null;
+  return '$' + (Number.isInteger(v) ? String(v) : v.toFixed(2));
 }
 
 export function fmtPath(p, opts = {}) {

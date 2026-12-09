@@ -29,8 +29,37 @@ no network access: everything is inlined into that one file.
   generated (it pulls the `CFG` block back out) or a saved config JSON, from a paste
   or a file. A hand-written bash status line cannot be imported; the app says so
   rather than failing quietly.
+- **Display forms** — a segment that measures something (context, the limits, the
+  cache, effort) can be drawn instead of only printed: as a bar in six glyph sets, as
+  a one-glyph gauge, or, for the five-hour, weekly and spend windows, as a pace bar.
+  The cell count is set per row.
+- **Palettes** — Default, Catppuccin Mocha and Latte, Dracula, Nord, Tokyo Night,
+  Gruvbox and Rosé Pine. Switching swaps every colour that plays a role in the
+  palette, so colours you picked by hand stay. The preview takes on the palette's
+  background.
+- **Presets** — six starting layouts: Classic, Minimal, Budget & limits, Cache-aware,
+  Context focus and a three-line Dashboard. Picking one replaces the layout; *undo
+  preset* takes it back until the next change.
 
 Everything is kept in `localStorage`, so the page reopens where you left it.
+
+## Bars, gauges and the pace bar
+
+```
+🎯 ▰▰▰▱▱▱▱▱ 32%      bar
+🎯 ██▋      32%      smooth bar, eighth-cell steps on a solid track
+🎯 ◔ 32%             gauge
+🎯 ▀▀▀▀▀▀▀▀ 32%      pace bar
+```
+
+The pace bar packs two bars into one row of `▀` cells. The upper half of each cell
+is how much of the window is used, in the segment's colour; the lower half, its
+background, is how much of the window has passed. Where the coloured top runs past
+the grey bottom, usage is ahead of the clock.
+
+Bars draw their unfilled part in the track colour, the pace bar its elapsed half in a
+second one. Both live in the config as `meterTrack` and `meterElapsed` and follow the
+palette.
 
 ## The cheat sheet
 
@@ -81,9 +110,15 @@ On Wayland, `wl-paste` replaces `xclip -selection clipboard -o`.
 ```json
 "statusLine": {
   "type": "command",
-  "command": "node \"C:/Users/<you>/.claude/statusline.js\""
+  "command": "node \"C:/Users/<you>/.claude/statusline.js\"",
+  "refreshInterval": 10
 }
 ```
+
+The builder adds `refreshInterval` when the line shows something that moves with the
+clock — a countdown, the cache timer, a pace value. Claude Code otherwise redraws the
+line only on events, so in an idle session those would stand still. With `vim_mode`
+in the line it also sets `hideVimModeIndicator`, so the mode is not shown twice.
 
 On macOS and Linux `node ~/.claude/statusline.js` is enough — the command runs
 through a shell, which expands the tilde. On Windows it does not, so use the full
@@ -106,17 +141,39 @@ A leading `{` means the Config tab was copied instead of the script.
 Everything configurable in the generated file lives in the `CFG` object at the top,
 so it stays editable by hand — and the **Load** tab reads it back in.
 
+## Limit log
+
+Claude Code hands `rate_limits` to the status line command only, and only while a
+session runs — once the line is drawn, the numbers are gone. Tick **Log the rate
+limits** in the install block and the script appends one JSON line per call to a file
+(`~/.claude/usage-log.jsonl` unless you change it), which a dashboard or a later
+analysis can read:
+
+```json
+{"ts":1786442400000,"five":{"p":1.2,"r":1786460040},"seven":{"p":32.4,"r":1786788000},"model":"Opus 5","ctx":10.4,"repo":{"host":"github.com","owner":"example","name":"statusline"},"v":"2.1.311"}
+```
+
+`p` is `used_percentage`, `r` is `resets_at` in epoch seconds; behind a gateway
+a `spend` entry follows. Calls without `rate_limits` write nothing. Past 5 MB the
+file is renamed to `.1.jsonl` and a new one started. `~` means the home directory
+on Windows too, and missing folders are created.
+
+The line is printed first and the file written after, inside a `try`: a full disk
+or a locked file never delays or blanks the status line. In the config the setting
+is `usageLog` — `false`, or the path.
+
 ## The payload
 
-Field names were read out of the Claude Code binary, version 2.1.227. Optional keys
-are marked `?`.
+Field names follow the schema documented in the Claude Code binary, version
+2.1.311. Optional keys are marked `?`.
 
 ```
 session_id, transcript_path, cwd, prompt_id, permission_mode, agent_id, agent_type
 effort?: { level }                      low | medium | high | xhigh | max
 session_name?
 model: { id, display_name }
-workspace: { current_dir, project_dir, added_dirs[], git_worktree?, repo? }
+workspace: { current_dir, project_dir, added_dirs[], git_worktree?,
+             repo?: { host, owner, name } }
 version
 output_style: { name }
 cost: { total_cost_usd, total_duration_ms, total_api_duration_ms,
@@ -128,22 +185,33 @@ context_window: { total_input_tokens, total_output_tokens, context_window_size,
                   used_percentage, remaining_percentage }
 exceeds_200k_tokens, fast_mode
 thinking: { enabled }
-rate_limits?: { five_hour?: { used_percentage, resets_at },
-                seven_day?: { used_percentage, resets_at } }
+rate_limits?: { five_hour?:   { used_percentage, resets_at },
+                seven_day?:   { used_percentage, resets_at },
+                spend_limit?: { used_percentage, resets_at, used_usd?, limit_usd?,
+                                period?: daily | weekly | monthly } }
+prompt_cache?: { warm, caching_observed, ttl: 5m | 1h, expires_at, requests,
+                 misses, expected_rebuilds, hit_ratio, cache_write_tokens,
+                 miss_recache_tokens, last_miss_at, last_miss_cause?: { causes[] },
+                 miss_causes, recache_tokens_if_cold }
 vim?:      { mode }
-agent?:    { name }
+agent?:    { name, type? }
 remote?:   { session_id }
 pr?:       { number, url, review_state?, kind? }
 worktree?: { name, path, branch, original_cwd, original_branch }
 ```
 
-There are exactly two rate-limit buckets: `five_hour` and `seven_day`. There is no
-five-day bucket. `resets_at` is accepted as epoch seconds, epoch milliseconds, or an
-ISO string.
+There are two subscription buckets, `five_hour` and `seven_day` — there is no
+five-day bucket — and, behind a Claude gateway, `spend_limit`, whose window follows
+its period. `resets_at` is accepted as epoch seconds, epoch milliseconds, or an ISO
+string. `workspace.repo` is an object; a plain string, as older versions sent, is
+read too.
+
+`prompt_cache` is only read when `caching_observed` is true. A provider that reports
+no cache tokens would otherwise look permanently cold.
 
 ## Derived metrics
 
-Four values in the catalogue are not in the payload. They are computed from the
+Some values in the catalogue are not in the payload. Four are computed from the
 weekly bucket, where `U` is `seven_day.used_percentage`, `R` is `resets_at`, and `f`
 is the elapsed fraction of the seven-day window.
 
@@ -162,10 +230,23 @@ assumes usage before today tracked the even-burn line. If you burned a lot on Mo
 and nothing since, it will read low. `weekly_even_burn` is exact and is the better
 number to trust for the week as a whole.
 
+The others come from the remaining buckets and the session:
+
+| Segment | Example | Formula |
+|---|---|---|
+| `limit_5h_burn` | `⇡10` | `U − f·100` for the five-hour window: points ahead of (`⇡`) or behind (`⇣`) the clock |
+| `run_out` | `5h 37m` | per bucket, once ten minutes are gone: full at `now + (100 − U) · elapsed / U`; shown when that comes before the reset, earliest bucket wins |
+| `cost_rate` | `$4.91/h` | `total_cost_usd` per hour of `total_duration_ms`, from the first minute on |
+| `cache_timer` | `36m`, `cold` | `expires_at − now` while `warm`; coloured by the share of the 5m or 1h TTL left |
+| `spend_usd` | `$19/$50` | `used_usd` and `limit_usd`, coloured by `used_percentage` |
+
+`run_out` is stateless like the others: its rate is the average since the window
+opened, not the last few minutes.
+
 ## Development
 
 ```bash
-npm test        # node --test — 142 tests
+npm test        # node --test — 208 tests
 node build.js   # regenerates index.html from src/
 ./test.sh path/to/statusline.js   # pipes sample-payload.json through a generated script
 ```
@@ -176,10 +257,11 @@ Source layout:
 |---|---|
 | `src/i18n.js` | every interface string, in English and German |
 | `src/format.js` | value formatters; every one returns `null` for input it cannot show |
-| `src/derive.js` | the weekly burn maths |
+| `src/derive.js` | the burn and run-out maths, the cache timer, spend and PR values |
 | `src/color.js` | static, threshold and gradient colours, plus ANSI wrapping |
-| `src/catalog.js` | the segment catalogue — all 44 segments as data, with explanations |
-| `src/render.js` | config plus payload to terminal output or preview markup |
+| `src/catalog.js` | the segment catalogue — all 55 segments as data, with explanations |
+| `src/presets.js` | colour palettes and the starting layouts |
+| `src/render.js` | config plus payload to terminal output or preview markup, bars and gauges included |
 | `src/cheatsheet.js` | callout layout and the annotated SVG |
 | `src/runtime.js` | the standalone engine that ships inside the generated script |
 | `src/generate.js` | the export formats and the readers that undo them |
@@ -194,8 +276,9 @@ Source layout:
 stand alone. That duplication is guarded rather than trusted: `test/generate.test.js`
 renders the same config through both paths — once via `renderAnsi`, once by actually
 executing the generated script as a subprocess — and asserts the two outputs are
-byte-identical, across every segment in the catalogue. Changing one path without the
-other fails the suite.
+byte-identical, across every segment in the catalogue. `test/widgets.test.js` does
+the same for every display form and bar style, including full, empty and missing
+windows. Changing one path without the other fails the suite.
 
 The generated script honours `SL_NOW` (epoch milliseconds) so those comparisons are
 reproducible.
@@ -208,6 +291,12 @@ typo in either file makes `getElementById` return `null` and `mount()` throw.
 
 That shim checks behaviour, not rendering — it happily reports an element as hidden
 when CSS would still show it. Layout, overlap and visibility need a real browser.
+
+## Acknowledgements
+
+The display forms, the pace bar, the palettes and the presets follow ideas from
+[CCometixLine](https://github.com/Haleclipse/CCometixLine) (MIT), a status line for
+Claude Code written in Rust.
 
 ## Licence
 

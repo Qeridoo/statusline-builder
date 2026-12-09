@@ -160,7 +160,7 @@ const boot = () => {
 };
 
 const nodesOfClass = (byId, id, className) =>
-  walk(byId.get(id)).filter(n => n.className === className);
+  walk(byId.get(id)).filter(n => String(n.className).split(/\s+/).includes(className));
 const rowCount = byId => nodesOfClass(byId, 'rows', 'row').length;
 
 test('the app mounts without throwing', () => {
@@ -184,7 +184,7 @@ test('the export box and settings snippet are filled on mount', () => {
 test('the catalogue renders a chip per segment and the builder a row per active one', () => {
   const { byId } = boot();
   const chips = nodesOfClass(byId, 'catalog', 'chip');
-  assert.equal(chips.length, 44);
+  assert.equal(chips.length, Object.keys(CATALOG_BY_ID).length);
   assert.equal(rowCount(byId), 11);
   assert.equal(chips.filter(c => c.getAttribute('aria-pressed') === 'true').length, 11);
 });
@@ -655,4 +655,209 @@ test('switching back to English restores the English strings', () => {
     nodesOfClass(byId, 'catalog', 'chip')[0].getAttribute('data-help'),
     helpText(CATALOG_BY_ID.session_name, 'en')
   );
+});
+
+// ---- palettes, presets and display forms ----
+
+const rowsOf = byId => nodesOfClass(byId, 'rows', 'row');
+const segmentsIn = ctx => JSON.parse(ctx.store.get('statusline-builder:v1')).segments;
+
+test('switching the palette recolours the preview and the meter colours', () => {
+  const ctx = boot();
+  const palette = ctx.byId.get('palette');
+  assert.ok(palette.children.length >= 8, 'palette options missing');
+  palette.value = 'nord';
+  palette.fire('change');
+  const saved = JSON.parse(ctx.store.get('statusline-builder:v1'));
+  assert.equal(saved.palette, 'nord');
+  assert.equal(saved.meterTrack, '#3b4252');
+  assert.equal(saved.segments.find(s => s.id === 'model').color.value, '#b48ead');
+  assert.equal(ctx.byId.get('preview').style.background, '#2e3440');
+  assert.match(ctx.byId.get('export-out').value, /"meterTrack": "#3b4252"/);
+});
+
+test('a preset replaces the layout and can be taken back once', () => {
+  const ctx = boot();
+  const rowIds = () => nodesOfClass(ctx.byId, 'rows', 'row__id').map(n => n.textContent);
+  const before = rowIds();
+  const preset = ctx.byId.get('preset');
+  preset.value = 'dashboard';
+  preset.fire('change');
+  assert.equal(ctx.byId.get('line-count').value, '3');
+  assert.ok(segmentsIn(ctx).some(s => s.widget === 'pace'));
+  assert.equal(ctx.byId.get('preset-undo').hidden, false);
+
+  ctx.byId.get('preset-undo').fire('click');
+  assert.deepEqual(rowIds(), before);
+  assert.deepEqual(segmentsIn(ctx).map(s => s.id), before);
+  assert.equal(ctx.byId.get('preset-undo').hidden, true);
+});
+
+test('the undo offer lapses with the next change', () => {
+  const ctx = boot();
+  const preset = ctx.byId.get('preset');
+  preset.value = 'minimal';
+  preset.fire('change');
+  ctx.byId.get('dim-separator').fire('change');
+  assert.equal(ctx.byId.get('preset-undo').hidden, true);
+});
+
+test('a meter row offers display forms and a text row does not', () => {
+  const { byId } = boot();
+  const forms = nodesOfClass(byId, 'rows', 'row__form');
+  assert.equal(forms.length, rowsOf(byId).length);
+  const pickers = forms.map(f => f.children.find(n => n.tagName === 'SELECT')).filter(Boolean);
+  // The reference layout has five meters: effort, 7d, today, ctx, 5h.
+  assert.equal(pickers.length, 5);
+  const values = pickers.map(p => p.children.map(o => o.value));
+  assert.ok(values.some(v => v.includes('pace')), 'no pace option on a rate-limit row');
+  assert.ok(values.some(v => !v.includes('pace')), 'pace offered on a meter without a window');
+});
+
+test('picking a bar draws it in the preview and the script', () => {
+  const ctx = boot();
+  const forms = nodesOfClass(ctx.byId, 'rows', 'row__form');
+  const picker = forms.map(f => f.children.find(n => n.tagName === 'SELECT')).find(Boolean);
+  picker.value = 'bar:blocks';
+  picker.fire('change');
+  assert.match(ctx.byId.get('preview').innerHTML, /█|░/);
+  assert.match(ctx.byId.get('export-out').value, /"widget": "bar"/);
+});
+
+// ---- limit log ----
+
+test('the limit log is off by default and the checkbox puts it into the script', () => {
+  const ctx = boot();
+  const { byId } = ctx;
+  assert.equal(byId.get('usage-log').checked, false);
+  assert.equal(byId.get('usage-log-field').hidden, true);
+  assert.match(byId.get('export-out').value, /"usageLog": false/);
+
+  byId.get('usage-log').checked = true;
+  byId.get('usage-log').fire('change');
+  assert.equal(byId.get('usage-log-field').hidden, false);
+  assert.equal(byId.get('usage-log-path').value, '~/.claude/usage-log.jsonl');
+  assert.match(byId.get('export-out').value, /"usageLog": "~\/\.claude\/usage-log\.jsonl"/);
+
+  const path = byId.get('usage-log-path');
+  path.value = '~/limits.jsonl';
+  path.fire('input');
+  assert.match(byId.get('export-out').value, /"usageLog": "~\/limits\.jsonl"/);
+
+  // Off again keeps the path for the next time it is switched on.
+  byId.get('usage-log').checked = false;
+  byId.get('usage-log').fire('change');
+  assert.match(byId.get('export-out').value, /"usageLog": false/);
+  assert.equal(JSON.parse(ctx.store.get('statusline-builder:v1')).usageLogPath, '~/limits.jsonl');
+});
+
+test('loading a script with the limit log switches the checkbox on', () => {
+  const { byId, tabs } = boot();
+  tabs.find(t => t.dataset.tab === 'load').fire('click');
+  byId.get('export-out').value = generateScript({
+    segments: [{ ...CATALOG_BY_ID.model }],
+    usageLog: '~/x.jsonl'
+  });
+  byId.get('import').fire('click');
+  assert.equal(byId.get('usage-log').checked, true);
+  assert.equal(byId.get('usage-log-path').value, '~/x.jsonl');
+});
+
+// ---- hosted in an editor webview (vibe-code) ----
+
+function bootHosted(host = {}) {
+  const ctx = makeSandbox();
+  const posted = [];
+  const messageListeners = [];
+  ctx.sandbox.STATUSLINE_HOST = { name: 'vibe-code', os: 'windows', installPath: 'C:/Users/a/.claude/statusline.js', ...host };
+  ctx.sandbox.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message) });
+  ctx.sandbox.addEventListener = (type, fn) => { if (type === 'message') messageListeners.push(fn); };
+  ctx.sandbox.btoa = btoa;
+  runInNewContext(buildBundle(), ctx.sandbox);
+  return { ...ctx, posted, deliver: data => messageListeners.forEach(fn => fn({ data })) };
+}
+
+test('without a host the manual install steps stay and the install button is hidden', () => {
+  const { byId } = boot();
+  assert.equal(byId.get('host-install').hidden, true);
+  assert.equal(byId.get('manual-install').hidden, false);
+  assert.equal(byId.get('os-switch').hidden, false);
+});
+
+test('hosted: the manual install steps give way to one install button', () => {
+  const { byId } = bootHosted();
+  assert.equal(byId.get('host-install').hidden, false);
+  assert.equal(byId.get('manual-install').hidden, true);
+  assert.equal(byId.get('os-switch').hidden, true);
+  assert.equal(byId.get('install-path-field').hidden, true);
+  assert.equal(byId.get('host-target').textContent, 'C:/Users/a/.claude/statusline.js');
+});
+
+test('hosted: the install button sends the script and the settings extras, never a command', () => {
+  const { byId, posted } = bootHosted();
+  byId.get('host-install-btn').fire('click');
+  const install = posted.find(m => m.type === 'install');
+  assert.ok(install, 'no install message');
+  assert.match(install.script, /^#!\/usr\/bin\/env node/);
+  assert.equal(typeof install.statusLine, 'object');
+  assert.equal('command' in install.statusLine, false);
+});
+
+test('hosted: the answer from the host shows under the button', () => {
+  const { byId, deliver } = bootHosted();
+  byId.get('host-install-btn').fire('click');
+  deliver({ type: 'installed', ok: true, scriptPath: 'C:/Users/a/.claude/statusline.js', backups: ['statusline.js.bak-20261209-101500'] });
+  const status = () => byId.get('host-install-status').textContent;
+  assert.match(status(), /C:\/Users\/a\/\.claude\/statusline\.js/);
+  assert.match(status(), /bak-20261209-101500/);
+  deliver({ type: 'installed', ok: false, error: 'settings.json is not valid JSON' });
+  assert.match(status(), /settings\.json is not valid JSON/);
+});
+
+test('hosted: every change goes to the host instead of localStorage', () => {
+  const { byId, posted, store } = bootHosted();
+  byId.get('clear-all').fire('click');
+  const states = posted.filter(m => m.type === 'state');
+  assert.ok(states.length > 0, 'no state message');
+  assert.equal(states[states.length - 1].state.segments.length, 0);
+  assert.equal(store.size, 0);
+});
+
+test('hosted: the state the host kept comes back', () => {
+  const first = bootHosted();
+  first.byId.get('clear-all').fire('click');
+  const saved = first.posted.filter(m => m.type === 'state').pop().state;
+  const second = bootHosted({ state: saved, stateAt: 100 });
+  assert.equal(rowCount(second.byId), 0);
+});
+
+test('hosted: a newer installed builder script wins over the kept state', () => {
+  const hosted = bootHosted({ state: { segments: [] }, stateAt: 100, installed: { script: twoSegmentScript, mtime: 200 } });
+  assert.equal(rowCount(hosted.byId), 2);
+});
+
+test('hosted: an older installed script or a foreign one leaves the kept state alone', () => {
+  const older = bootHosted({ state: { segments: [] }, stateAt: 300, installed: { script: twoSegmentScript, mtime: 200 } });
+  assert.equal(rowCount(older.byId), 0);
+  const foreign = bootHosted({ state: { segments: [] }, stateAt: 100, installed: { script: '#!/bin/bash\necho hi\n', mtime: 200 } });
+  assert.equal(rowCount(foreign.byId), 0);
+});
+
+test('hosted: copying goes through the host', async () => {
+  const { byId, posted, clipboard } = bootHosted();
+  byId.get('copy').fire('click');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(posted.some(m => m.type === 'copy' && /^#!\/usr\/bin\/env node/.test(m.text)), 'no copy message');
+  assert.equal(clipboard.length, 0);
+});
+
+test('hosted: a download is handed to the host to save', async () => {
+  const { byId, posted, anchors } = bootHosted();
+  byId.get('download').fire('click');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const save = posted.find(m => m.type === 'save');
+  assert.ok(save, 'no save message');
+  assert.equal(save.name, 'statusline.js');
+  assert.match(Buffer.from(save.base64, 'base64').toString('utf8'), /^#!\/usr\/bin\/env node/);
+  assert.equal(anchors.length, 0);
 });

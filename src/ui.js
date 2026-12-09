@@ -2,8 +2,12 @@
 
 import {
   CATALOG, CATALOG_BY_ID, GROUPS, REFERENCE_ORDER,
-  USAGE, INVERSE, MOOD_STOPS, isBlock, makeBlock, nextBlockId, helpText
+  USAGE, INVERSE, MOOD_STOPS, isBlock, makeBlock, nextBlockId, helpText, widgetsFor
 } from './catalog.js';
+import {
+  PALETTES, PRESETS, PRESETS_BY_ID, paletteById, applyPalette, recolor, presetLayout
+} from './presets.js';
+import { cellCount, MAX_CELLS } from './render.js';
 import { getState, patch, commit, subscribe, setLanguage } from './state.js';
 import { tt, lang, LANGS } from './i18n.js';
 import { renderPreview, renderExport, mountExport } from './ui-export.js';
@@ -47,9 +51,15 @@ const FORMAT_CHOICES = {
     { key: 'fmt.always', patch: { hideWhenFalse: false, offLabel: 'off' } }
   ],
   arrow: [
-    { key: 'fmt.arrowInt', patch: { decimals: 0 } },
-    { key: 'fmt.arrowDecimal', patch: { decimals: 1 } }
+    { key: 'fmt.arrowInt', patch: { decimals: 0, glyphs: '' } },
+    { key: 'fmt.arrowDecimal', patch: { decimals: 1, glyphs: '' } },
+    { key: 'fmt.arrowPace', patch: { decimals: 0, glyphs: 'pace' } }
   ],
+  repo: [
+    { key: 'fmt.repoFull', patch: { mode: 'full' } },
+    { key: 'fmt.repoName', patch: { mode: 'name' } }
+  ],
+  timer: [{ key: 'fmt.timer', patch: {} }],
   emojiScale: [
     { key: 'fmt.cats', patch: { stops: MOOD_STOPS } },
     { key: 'fmt.traffic', patch: { stops: [[0, '🟢'], [50, '🟡'], [75, '🟠'], [90, '🔴']] } },
@@ -73,6 +83,25 @@ const COLOR_CHOICES = [
 
 const GRADIENT = { mode: 'gradient', from: '#7ec699', to: '#e06c75', min: 0, max: 100 };
 
+// How a meter segment is drawn. The glyphs in the label are a sample of the
+// form, so the dropdown doubles as its own legend.
+const FORM_CHOICES = [
+  { value: 'text', key: 'form.text', glyphs: '', patch: { widget: 'text' } },
+  { value: 'bar:shapes', key: 'form.bar', glyphs: '▰▰▱', patch: { widget: 'bar', barStyle: 'shapes' } },
+  { value: 'bar:blocks', key: 'form.bar', glyphs: '██░', patch: { widget: 'bar', barStyle: 'blocks' } },
+  { value: 'bar:dots', key: 'form.bar', glyphs: '●●○', patch: { widget: 'bar', barStyle: 'dots' } },
+  { value: 'bar:braille', key: 'form.bar', glyphs: '⣿⣿⣀', patch: { widget: 'bar', barStyle: 'braille' } },
+  { value: 'bar:smooth', key: 'form.bar', glyphs: '█▋', patch: { widget: 'bar', barStyle: 'smooth' } },
+  { value: 'bar:ascii', key: 'form.bar', glyphs: '[=-]', patch: { widget: 'bar', barStyle: 'ascii' } },
+  { value: 'gauge', key: 'form.gauge', glyphs: '◔', patch: { widget: 'gauge' } },
+  { value: 'pace', key: 'form.pace', glyphs: '▀▀', patch: { widget: 'pace' } }
+];
+
+function formValue(segment) {
+  const widget = segment.widget || 'text';
+  return widget === 'bar' ? 'bar:' + (segment.barStyle || 'shapes') : widget;
+}
+
 function sameValue(a, b) {
   if (typeof a === 'number' || typeof b === 'number') return (Number(a) || 0) === (Number(b) || 0);
   if (typeof a === 'boolean' || typeof b === 'boolean') return Boolean(a) === Boolean(b);
@@ -91,27 +120,38 @@ function activeFormatChoice(segment) {
   return index === -1 ? 0 : index;
 }
 
+// The catalogue's colours are written for the default palette; these return
+// them as the active palette has them.
+const inPalette = spec => recolor(spec, 'default', getState().palette);
+
 function activeColorChoice(segment) {
   const fallback = (CATALOG_BY_ID[segment.id] || {}).color;
-  if (fallback && JSON.stringify(fallback) === JSON.stringify(segment.color)) return 'default';
+  if (fallback && JSON.stringify(inPalette(fallback)) === JSON.stringify(segment.color)) return 'default';
   const color = segment.color || {};
   if (color.mode === 'gradient') return 'gradient';
   if (color.mode === 'static') return 'static';
-  if (JSON.stringify(color.stops) === JSON.stringify(USAGE.stops)) return 'usage';
-  if (JSON.stringify(color.stops) === JSON.stringify(INVERSE.stops)) return 'inverse';
+  if (JSON.stringify(color.stops) === JSON.stringify(inPalette(USAGE).stops)) return 'usage';
+  if (JSON.stringify(color.stops) === JSON.stringify(inPalette(INVERSE).stops)) return 'inverse';
   return 'default';
 }
 
 function colorFor(choiceId, segment) {
-  if (choiceId === 'usage') return { ...USAGE };
-  if (choiceId === 'inverse') return { ...INVERSE };
-  if (choiceId === 'gradient') return { ...GRADIENT };
+  const text = paletteById(getState().palette).colors.text;
+  if (choiceId === 'usage') return inPalette(USAGE);
+  if (choiceId === 'inverse') return inPalette(INVERSE);
+  if (choiceId === 'gradient') return inPalette(GRADIENT);
   if (choiceId === 'static') {
     const current = segment.color || {};
-    return { mode: 'static', value: current.mode === 'static' ? current.value : '#c8ccd4' };
+    return { mode: 'static', value: current.mode === 'static' ? current.value : text };
   }
-  return { ...((CATALOG_BY_ID[segment.id] || {}).color || { mode: 'static', value: '#c8ccd4' }) };
+  return inPalette({ ...((CATALOG_BY_ID[segment.id] || {}).color || { mode: 'static', value: '#c8ccd4' }) });
 }
+
+// Adds a class to a node built elsewhere; the row layout places its cells by class.
+const tag = (node, className) => {
+  node.className = node.className ? node.className + ' ' + className : className;
+  return node;
+};
 
 const select = (options, selected, onChange) => {
   const node = el('select', { onchange: event => onChange(event.target.value) });
@@ -189,6 +229,9 @@ export function mount() {
     separators: document.getElementById('separators'),
     dimSeparator: document.getElementById('dim-separator'),
     lineCount: document.getElementById('line-count'),
+    palette: document.getElementById('palette'),
+    preset: document.getElementById('preset'),
+    presetUndo: document.getElementById('preset-undo'),
     sort: document.getElementById('sort'),
     clearAll: document.getElementById('clear-all'),
     addBlock: document.getElementById('add-block'),
@@ -207,11 +250,21 @@ export function mount() {
     cheatSvg: document.getElementById('cheat-svg'),
     cheatCopy: document.getElementById('cheat-copy'),
     installPath: document.getElementById('install-path'),
+    usageLog: document.getElementById('usage-log'),
+    usageLogPath: document.getElementById('usage-log-path'),
+    usageLogField: document.getElementById('usage-log-field'),
     installCommand: document.getElementById('install-command'),
     verifyCommand: document.getElementById('verify-command'),
     shellName: document.getElementById('shell-name'),
     copyScript: document.getElementById('copy-script'),
     copyCommand: document.getElementById('copy-command'),
+    hostInstall: document.getElementById('host-install'),
+    manualInstall: document.getElementById('manual-install'),
+    osSwitch: document.getElementById('os-switch'),
+    installPathField: document.getElementById('install-path-field'),
+    hostTarget: document.getElementById('host-target'),
+    hostInstallBtn: document.getElementById('host-install-btn'),
+    hostInstallStatus: document.getElementById('host-install-status'),
     osButtons: Array.from(document.querySelectorAll('.os')),
     langButtons: Array.from(document.querySelectorAll('.lang')),
     snippet: document.getElementById('settings-snippet'),
@@ -223,12 +276,18 @@ export function mount() {
   };
 
   const refresh = () => {
+    // The preview takes on the palette's background, so a light palette is
+    // judged on a light terminal.
+    const pal = paletteById(getState().palette);
+    dom.preview.style.background = pal.bg || '';
+    dom.preview.style.color = pal.bg ? pal.colors.text : '';
     renderPreview(dom.preview, dom.readout);
     renderExport(dom);
   };
 
   const rebuild = () => {
     applyStaticStrings(dom);
+    syncControls(dom);
     renderSeparators(dom);
     renderCatalog(dom, rebuild);
     renderRows(dom, rebuild);
@@ -252,6 +311,57 @@ export function mount() {
 
   dom.sort.addEventListener('change', () => {
     applySort(dom.sort.value);
+    rebuild();
+  });
+
+  dom.palette.addEventListener('change', () => {
+    const current = getState();
+    const next = paletteById(dom.palette.value);
+    patch({
+      segments: applyPalette(current.segments, current.palette, next.id),
+      palette: next.id,
+      meterTrack: next.colors.track,
+      meterElapsed: next.colors.elapsed
+    });
+    rebuild();
+  });
+
+  // Applying a preset replaces the layout, so the one before it is kept until
+  // the next change — long enough to take it back, short enough not to
+  // resurrect a stale layout later.
+  let undoSnapshot = null;
+  const showUndo = on => { dom.presetUndo.hidden = !on; };
+  subscribe(() => {
+    if (undoSnapshot && !undoSnapshot.fresh) {
+      undoSnapshot = null;
+      showUndo(false);
+    }
+    if (undoSnapshot) undoSnapshot.fresh = false;
+  });
+
+  dom.preset.addEventListener('change', () => {
+    const preset = PRESETS_BY_ID[dom.preset.value];
+    dom.preset.value = '';
+    if (!preset) return;
+    const current = getState();
+    const snapshot = {
+      segments: current.segments,
+      lineCount: current.lineCount,
+      fresh: true
+    };
+    const layout = presetLayout(preset, current.palette);
+    undoSnapshot = snapshot;
+    patch({ segments: layout.segments, lineCount: layout.lineCount, sort: 'manual' });
+    showUndo(true);
+    rebuild();
+  });
+
+  dom.presetUndo.addEventListener('click', () => {
+    if (!undoSnapshot) return;
+    const { segments, lineCount } = undoSnapshot;
+    undoSnapshot = null;
+    showUndo(false);
+    patch({ segments, lineCount, sort: 'manual' });
     rebuild();
   });
 
@@ -279,9 +389,8 @@ export function mount() {
   subscribe(() => refresh());
 
   const state = getState();
-  dom.dimSeparator.checked = state.dimSeparator;
-  dom.lineCount.value = String(state.lineCount);
   dom.sort.value = state.sort;
+  showUndo(false);
   for (const [key, input, output] of dom.sliders) {
     input.value = String(state.preview[key]);
     output.textContent = state.preview[key] + '%';
@@ -307,9 +416,71 @@ function applyStaticStrings(dom) {
   dom.langButtons.forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.lang === current));
   });
+
+  // Option labels come from the string table, so both pickers are refilled
+  // whenever the language changes.
+  dom.palette.replaceChildren(...PALETTES.map(p =>
+    el('option', { value: p.id, text: p.name || tt('palette.default') })));
+  dom.preset.replaceChildren(
+    el('option', { value: '', text: tt('preset.pick') }),
+    ...PRESETS.map(p => el('option', { value: p.id, text: tt('preset.' + p.id) })));
+  dom.preset.value = '';
   if (document.documentElement && document.documentElement.setAttribute) {
     document.documentElement.setAttribute('lang', current);
   }
+}
+
+// Header controls that an import or a preset can change behind their back.
+function syncControls(dom) {
+  const state = getState();
+  dom.dimSeparator.checked = state.dimSeparator;
+  dom.lineCount.value = String(state.lineCount);
+  dom.palette.value = paletteById(state.palette).id;
+}
+
+function formCell(segment) {
+  const kinds = widgetsFor(segment);
+  if (kinds.length < 2) return el('span', { class: 'row__form' });
+
+  const cells = el('input', {
+    class: 'row__cells',
+    type: 'number',
+    min: '2',
+    max: String(MAX_CELLS),
+    value: String(cellCount(segment)),
+    title: tt('row.cells'),
+    'aria-label': tt('row.cellsAria', { id: segment.id }),
+    oninput: event => {
+      const n = Number(event.target.value);
+      if (!Number.isFinite(n) || n < 1) return;
+      segment.cells = Math.max(1, Math.min(MAX_CELLS, Math.round(n)));
+      commit();
+    }
+  });
+  const showCells = () => {
+    cells.hidden = segment.widget !== 'bar' && segment.widget !== 'pace';
+  };
+  showCells();
+
+  const choices = FORM_CHOICES.filter(choice => kinds.indexOf(choice.patch.widget) !== -1);
+  const picker = select(
+    choices.map(choice => ({
+      value: choice.value,
+      // Glyphs first: in a narrow column they are what stays visible.
+      label: (choice.glyphs ? choice.glyphs + ' ' : '') + tt(choice.key)
+    })),
+    formValue(segment),
+    value => {
+      const choice = FORM_CHOICES.find(c => c.value === value);
+      if (!choice) return;
+      Object.assign(segment, choice.patch);
+      showCells();
+      commit();
+    }
+  );
+  picker.setAttribute('aria-label', tt('row.formAria', { id: segment.id }));
+
+  return el('div', { class: 'row__form' }, [picker, cells]);
 }
 
 function applySort(mode) {
@@ -443,7 +614,7 @@ function renderRows(dom, rebuild) {
     swatch.hidden = colorId !== 'static';
 
     // Blocks carry their own text; catalogue segments get a format dropdown.
-    const contentCell = block
+    const contentCell = tag(block
       ? el('input', {
           class: 'row__block',
           type: 'text',
@@ -464,7 +635,7 @@ function renderRows(dom, rebuild) {
                 commit();
               }
             )
-          : el('span', { class: 'row__group', text: (segment.format || {}).type || 'text' }));
+          : el('span', { class: 'row__group', text: (segment.format || {}).type || 'text' })), 'row__content');
 
     const labelInput = el('input', {
       class: 'row__label',
@@ -511,8 +682,9 @@ function renderRows(dom, rebuild) {
       }),
 
       contentCell,
+      formCell(segment),
 
-      select(
+      tag(select(
         COLOR_CHOICES.map(choice => ({ value: choice.id, label: tt(choice.key) })),
         colorId,
         value => {
@@ -521,16 +693,16 @@ function renderRows(dom, rebuild) {
           if (value === 'static') swatch.value = segment.color.value;
           commit();
         }
-      ),
+      ), 'row__color'),
 
-      select(
+      tag(select(
         Array.from({ length: state.lineCount }, (_, i) => ({ value: String(i), label: tt('row.line', { n: i + 1 }) })),
         String(Math.min(segment.line || 0, state.lineCount - 1)),
         value => {
           segment.line = Number(value);
           commit();
         }
-      ),
+      ), 'row__line'),
 
       swatch,
       labelInput,

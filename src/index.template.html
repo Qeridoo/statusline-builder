@@ -5,12 +5,16 @@
   <div class="proof__inner">
     <div class="proof__head">
       <h1 class="proof__title">Statusline Builder</h1>
-      <span class="proof__sub" data-i18n="app.subtitle">Claude Code · payload schema 2.1.227</span>
+      <span class="proof__sub" data-i18n="app.subtitle">Claude Code · payload schema 2.1.311</span>
       <span class="proof__spacer"></span>
       <div class="os-switch lang-switch" role="group" aria-label="Language">
         <button class="lang" type="button" data-lang="en">EN</button>
         <button class="lang" type="button" data-lang="de">DE</button>
       </div>
+      <label class="field">
+        <span data-i18n="field.palette">Palette</span>
+        <select id="palette"></select>
+      </label>
       <label class="field">
         <span data-i18n="field.lines">Lines</span>
         <select id="line-count">
@@ -73,6 +77,11 @@
     <div class="panel__head">
       <h2 class="panel__title" data-i18n="panel.builder">Order &amp; display</h2>
       <span class="panel__spacer"></span>
+      <button class="icon-btn" id="preset-undo" type="button" hidden data-i18n="preset.undo">undo preset</button>
+      <label class="field">
+        <span data-i18n="field.preset">Preset</span>
+        <select id="preset"></select>
+      </label>
       <button class="btn btn--small" id="add-block" type="button" data-i18n="action.addBlock">+ Block</button>
       <label class="field">
         <span data-i18n="field.sort">Sort</span>
@@ -128,18 +137,36 @@
         <div class="install__top">
           <h3 class="panel__title" data-i18n="install.title">Install</h3>
           <span class="panel__spacer"></span>
-          <div class="os-switch" role="group" aria-label="Operating system">
+          <div class="os-switch" id="os-switch" role="group" aria-label="Operating system">
             <button class="os" type="button" data-os="windows">Windows</button>
             <button class="os" type="button" data-os="macos">macOS</button>
             <button class="os" type="button" data-os="linux">Linux</button>
           </div>
         </div>
 
-        <label class="field control install__path">
+        <label class="field control install__path" id="install-path-field">
           <span data-i18n="install.path">Target path</span>
           <input type="text" id="install-path" spellcheck="false" />
         </label>
 
+        <label class="field install__log">
+          <input type="checkbox" id="usage-log" />
+          <span data-i18n="install.usageLog">Log the rate limits</span>
+        </label>
+        <label class="field control install__path" id="usage-log-field" hidden>
+          <span data-i18n="install.usageLogPath">Log file</span>
+          <input type="text" id="usage-log-path" spellcheck="false" />
+        </label>
+        <p class="hint" data-i18n-html="install.usageLogHint"></p>
+
+        <div id="host-install" hidden>
+          <p class="hint" data-i18n-html="host.intro"></p>
+          <p class="hint"><code id="host-target"></code></p>
+          <button class="btn btn--primary install__btn" type="button" id="host-install-btn" data-i18n="host.install">Install</button>
+          <p class="hint" id="host-install-status" role="status"></p>
+        </div>
+
+        <div id="manual-install">
         <p class="hint" data-i18n-html="install.step1"></p>
         <button class="btn btn--primary install__btn" type="button" id="copy-script" data-i18n="install.copyScript">Copy script</button>
 
@@ -153,6 +180,7 @@
 
         <p class="hint" data-i18n-html="install.step4"></p>
         <textarea class="code code--line" id="verify-command" spellcheck="false" readonly aria-label="Verify command"></textarea>
+        </div>
       </div>
     </div>
   </section>

@@ -19,9 +19,13 @@
     "project_dir": "C:/Users/dev/projects/Claude Code",
     "added_dirs": [],
     "git_worktree": "feat/statusline-builder",
-    "repo": "statusline"
+    "repo": {
+      "host": "github.com",
+      "owner": "example",
+      "name": "statusline"
+    }
   },
-  "version": "2.1.227",
+  "version": "2.1.311",
   "output_style": {
     "name": "default"
   },
@@ -58,7 +62,43 @@
     "seven_day": {
       "used_percentage": 32.4,
       "resets_at": 1786788000
+    },
+    "spend_limit": {
+      "used_percentage": 38,
+      "resets_at": 1787900000,
+      "used_usd": 19,
+      "limit_usd": 50,
+      "period": "monthly"
     }
+  },
+  "prompt_cache": {
+    "warm": true,
+    "caching_observed": true,
+    "ttl": "1h",
+    "expires_at": 1786444560,
+    "requests": 24,
+    "misses": 1,
+    "expected_rebuilds": 0,
+    "hit_ratio": 0.94,
+    "cache_write_tokens": 61000,
+    "miss_recache_tokens": 12000,
+    "last_miss_at": 1786441000,
+    "last_miss_cause": {
+      "causes": [
+        "tools_changed"
+      ],
+      "tools_added": 2,
+      "tools_removed": 0
+    },
+    "miss_causes": {
+      "tools_changed": 1
+    },
+    "recache_tokens_if_cold": 184000
+  },
+  "pr": {
+    "number": 42,
+    "url": "https://github.com/example/statusline/pull/42",
+    "review_state": "pending"
   },
   "vim": {
     "mode": "INSERT"

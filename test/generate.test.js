@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, existsSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -206,4 +206,148 @@ test('a block survives a config round-trip without a catalogue entry', () => {
   const back = parseConfigJson(generateConfigJson(cfg));
   assert.equal(back.segments.length, 1);
   assert.equal(back.segments[0].source.value, '>>');
+});
+
+// ---- display forms, meter colours and settings ----
+
+test('display forms and meter colours survive the CFG round-trip', () => {
+  const cfg = configOf(['ctx_used', 'limit_5h']);
+  cfg.segments[0] = { ...cfg.segments[0], widget: 'bar', barStyle: 'smooth', cells: 12 };
+  cfg.segments[1] = { ...cfg.segments[1], widget: 'pace' };
+  cfg.meterTrack = '#111111';
+  cfg.meterElapsed = '#222222';
+  const back = parseAnyConfig(generateScript(cfg));
+  assert.equal(back.segments[0].widget, 'bar');
+  assert.equal(back.segments[0].barStyle, 'smooth');
+  assert.equal(back.segments[0].cells, 12);
+  assert.equal(back.segments[1].window, 'five_hour');
+  assert.equal(back.meterTrack, '#111111');
+  assert.equal(back.meterElapsed, '#222222');
+});
+
+test('a meter colour that is not a plain hex falls back to the default', () => {
+  const back = parseConfigJson(JSON.stringify({ segments: [{ id: 'model' }], meterTrack: 'red;x' }));
+  assert.match(back.meterTrack, /^#[0-9a-f]{6}$/);
+});
+
+test('a script with the old repo format is upgraded when read back', () => {
+  const cfg = configOf(['repo']);
+  cfg.segments[0] = { ...cfg.segments[0], format: { type: 'text' } };
+  const back = parseAnyConfig(generateScript(cfg));
+  assert.equal(back.segments[0].format.type, 'repo');
+});
+
+test('the settings snippet asks for a timer only when something counts down', () => {
+  const still = JSON.parse(generateSettingsSnippet('C:/x/statusline.js', 'windows', configOf(['model'])));
+  assert.equal(still.statusLine.refreshInterval, undefined);
+  for (const id of ['limit_5h_reset', 'cache_timer', 'weekly_even_burn', 'run_out']) {
+    const ticking = JSON.parse(generateSettingsSnippet('C:/x/statusline.js', 'windows', configOf([id])));
+    assert.equal(ticking.statusLine.refreshInterval, 10, id);
+  }
+  const paced = configOf(['limit_7d']);
+  paced.segments[0].widget = 'pace';
+  assert.equal(JSON.parse(generateSettingsSnippet('C:/x/s.js', 'windows', paced)).statusLine.refreshInterval, 10);
+});
+
+test('the settings snippet hides the built-in vim indicator when the line shows it', () => {
+  const parsed = JSON.parse(generateSettingsSnippet('C:/x/statusline.js', 'windows', configOf(['vim_mode'])));
+  assert.equal(parsed.statusLine.hideVimModeIndicator, true);
+});
+
+test('the prompt describes graphs and the newer payload fields', () => {
+  const cfg = configOf(['ctx_used', 'limit_7d']);
+  cfg.segments[0].widget = 'bar';
+  cfg.segments[1].widget = 'pace';
+  const prompt = generatePrompt(cfg, { lang: 'en' });
+  assert.match(prompt, /`shapes` bar of 8 cells/);
+  assert.match(prompt, /pace bar over `rate_limits.seven_day`/);
+  assert.match(prompt, /spend_limit/);
+  assert.match(prompt, /"refreshInterval": 10/);
+});
+
+// ---- limit log ----
+
+const logDir = () => mkdtempSync(join(tmpdir(), 'sl-log-'));
+const withLog = (ids, path) => ({ ...configOf(ids), usageLog: path });
+const readLines = file => readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+
+test('the limit log writes the line format the usage dashboard reads', () => {
+  const file = join(logDir(), 'usage-log.jsonl');
+  run(generateScript(withLog(['model'], file)), payloadText, { SL_NOW: String(FROZEN_NOW) });
+  run(generateScript(withLog(['model'], file)), payloadText, { SL_NOW: String(FROZEN_NOW) });
+  const lines = readLines(file);
+  assert.equal(lines.length, 2);
+  assert.deepEqual(lines[0], {
+    ts: FROZEN_NOW,
+    five: { p: 1.2, r: 1786460040 },
+    seven: { p: 32.4, r: 1786788000 },
+    model: 'Opus 5',
+    ctx: 10.4,
+    repo: { host: 'github.com', owner: 'example', name: 'statusline' },
+    v: '2.1.311',
+    spend: { p: 38, r: 1787900000 }
+  });
+});
+
+test('the limit log leaves out fields the payload lacks instead of writing null', () => {
+  const file = join(logDir(), 'usage-log.jsonl');
+  const bare = JSON.stringify({ rate_limits: { seven_day: { used_percentage: 5, resets_at: 1786788000 } } });
+  run(generateScript(withLog(['model'], file)), bare, { SL_NOW: String(FROZEN_NOW) });
+  const [line] = readLines(file);
+  assert.deepEqual(Object.keys(line), ['ts', 'five', 'seven', 'repo']);
+  assert.equal(line.five, null);
+});
+
+test('without rate limits, or with the log off, nothing is written', () => {
+  const dir = logDir();
+  const file = join(dir, 'usage-log.jsonl');
+  run(generateScript(withLog(['model'], file)), JSON.stringify({ model: { display_name: 'x' } }));
+  run(generateScript(withLog(['model'], false)), payloadText);
+  assert.equal(existsSync(file), false);
+});
+
+test('the limit log does not change what the script prints', () => {
+  const file = join(logDir(), 'usage-log.jsonl');
+  const cfg = withLog(REFERENCE_ORDER, file);
+  assert.equal(
+    run(generateScript(cfg), payloadText, { SL_NOW: String(FROZEN_NOW) }),
+    renderAnsi(cfg, payload, FROZEN_NOW) + '\n'
+  );
+});
+
+test('a full log is rotated to .1.jsonl before the next line', () => {
+  const file = join(logDir(), 'usage-log.jsonl');
+  writeFileSync(file, 'x'.repeat(5 * 1024 * 1024 + 10));
+  run(generateScript(withLog(['model'], file)), payloadText);
+  assert.equal(readLines(file).length, 1);
+  assert.ok(existsSync(file.replace(/\.jsonl$/, '.1.jsonl')));
+});
+
+test('a leading tilde means the home directory, and missing folders are created', () => {
+  const home = logDir();
+  run(generateScript(withLog(['model'], '~/.claude/usage-log.jsonl')), payloadText,
+    { HOME: home, USERPROFILE: home });
+  assert.equal(readLines(join(home, '.claude', 'usage-log.jsonl')).length, 1);
+});
+
+test('a log that cannot be written never blanks the status line', () => {
+  const dir = logDir();
+  // A directory where the file should be makes every write fail.
+  const file = join(dir, 'blocked.jsonl');
+  mkdirSync(file);
+  const out = run(generateScript(withLog(['model'], file)), payloadText);
+  assert.match(out, /Opus 5/);
+});
+
+test('the log setting survives the round-trip and true means the default file', () => {
+  const back = parseAnyConfig(generateScript(withLog(['model'], '~/logs/limits.jsonl')));
+  assert.equal(back.usageLog, '~/logs/limits.jsonl');
+  assert.equal(parseConfigJson(JSON.stringify({ segments: [{ id: 'model' }], usageLog: true })).usageLog,
+    '~/.claude/usage-log.jsonl');
+  assert.equal(parseConfigJson(JSON.stringify({ segments: [{ id: 'model' }] })).usageLog, false);
+});
+
+test('the prompt asks for the log only when it is on', () => {
+  assert.match(generatePrompt(withLog(['model'], '~/x.jsonl'), { lang: 'en' }), /## Limit log[\s\S]*~\/x\.jsonl/);
+  assert.doesNotMatch(generatePrompt(configOf(['model']), { lang: 'en' }), /Limit log/);
 });

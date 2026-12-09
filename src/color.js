@@ -54,6 +54,8 @@ export function ansiWrap(text, hex, opts = {}) {
   if (opts.dim) codes.push('2');
   const colour = hexToAnsi(hex);
   if (colour) codes.push(colour);
+  const background = hexToRgb(opts.bg);
+  if (background) codes.push('48;2;' + background.join(';'));
   if (!codes.length) return text;
   return ESC + '[' + codes.join(';') + 'm' + text + ESC + '[0m';
 }

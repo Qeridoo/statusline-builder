@@ -137,7 +137,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
   font-size: 13.5px;
   line-height: 1.75;
   overflow-x: auto;
-  white-space: nowrap;
+  /* pre, not nowrap: the blank cells of a smooth bar must not collapse. */
+  white-space: pre;
   font-variant-numeric: tabular-nums;
 }
 
@@ -285,17 +286,44 @@ button, select, input, textarea { font: inherit; color: inherit; }
 
 /* ---------- builder ---------- */
 
-.rows { display: flex; flex-direction: column; gap: 7px; }
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  container: rows / inline-size;
+}
 
 .row {
   display: grid;
-  grid-template-columns: auto minmax(96px, 1fr) auto minmax(88px, 1fr) minmax(88px, 1fr) minmax(72px, .7fr) auto minmax(84px, .9fr) auto;
+  grid-template-columns: auto minmax(96px, 1fr) auto minmax(88px, 1fr) minmax(104px, 1fr) minmax(88px, 1fr) minmax(72px, .7fr) auto minmax(84px, .9fr) auto;
   align-items: center;
   gap: 8px;
   padding: 7px 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
+}
+
+/* A narrow builder panel cannot fit every control on one line, so each row
+   folds into two: what the segment shows on top, how it looks underneath. */
+@container rows (max-width: 720px) {
+  .row {
+    grid-template-columns: auto 44px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas:
+      "grip name name content form toggle"
+      "grip emoji color line label swatch";
+    row-gap: 6px;
+  }
+  .row__grip { grid-area: grip; }
+  .row__name { grid-area: name; }
+  .row__emoji { grid-area: emoji; }
+  .row__content { grid-area: content; }
+  .row__form { grid-area: form; }
+  .row__color { grid-area: color; }
+  .row__line { grid-area: line; }
+  .row__swatch { grid-area: swatch; }
+  .row__label { grid-area: label; }
+  .row__toggle { grid-area: toggle; }
 }
 
 .row--dragging { opacity: .45; }
@@ -347,6 +375,25 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .control input[type="number"] {
   width: 100%;
   padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+/* Display form plus, for bars, the cell count beside it. */
+.row__form {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.row__form select { min-width: 0; }
+
+.row__cells {
+  flex: 0 0 46px;
+  width: 46px;
+  padding: 4px 4px;
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface-2);
@@ -477,6 +524,11 @@ button, select, input, textarea { font: inherit; color: inherit; }
   flex-direction: column;
   gap: 7px;
 }
+
+/* The manual steps keep being flex items of .install; the host block is a
+   column of its own, shown instead of them when an editor hosts the page. */
+#manual-install { display: contents; }
+#host-install { display: flex; flex-direction: column; gap: 7px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
@@ -656,12 +708,16 @@ button, select, input, textarea { font: inherit; color: inherit; }
   <div class="proof__inner">
     <div class="proof__head">
       <h1 class="proof__title">Statusline Builder</h1>
-      <span class="proof__sub" data-i18n="app.subtitle">Claude Code · payload schema 2.1.227</span>
+      <span class="proof__sub" data-i18n="app.subtitle">Claude Code · payload schema 2.1.311</span>
       <span class="proof__spacer"></span>
       <div class="os-switch lang-switch" role="group" aria-label="Language">
         <button class="lang" type="button" data-lang="en">EN</button>
         <button class="lang" type="button" data-lang="de">DE</button>
       </div>
+      <label class="field">
+        <span data-i18n="field.palette">Palette</span>
+        <select id="palette"></select>
+      </label>
       <label class="field">
         <span data-i18n="field.lines">Lines</span>
         <select id="line-count">
@@ -724,6 +780,11 @@ button, select, input, textarea { font: inherit; color: inherit; }
     <div class="panel__head">
       <h2 class="panel__title" data-i18n="panel.builder">Order &amp; display</h2>
       <span class="panel__spacer"></span>
+      <button class="icon-btn" id="preset-undo" type="button" hidden data-i18n="preset.undo">undo preset</button>
+      <label class="field">
+        <span data-i18n="field.preset">Preset</span>
+        <select id="preset"></select>
+      </label>
       <button class="btn btn--small" id="add-block" type="button" data-i18n="action.addBlock">+ Block</button>
       <label class="field">
         <span data-i18n="field.sort">Sort</span>
@@ -779,18 +840,36 @@ button, select, input, textarea { font: inherit; color: inherit; }
         <div class="install__top">
           <h3 class="panel__title" data-i18n="install.title">Install</h3>
           <span class="panel__spacer"></span>
-          <div class="os-switch" role="group" aria-label="Operating system">
+          <div class="os-switch" id="os-switch" role="group" aria-label="Operating system">
             <button class="os" type="button" data-os="windows">Windows</button>
             <button class="os" type="button" data-os="macos">macOS</button>
             <button class="os" type="button" data-os="linux">Linux</button>
           </div>
         </div>
 
-        <label class="field control install__path">
+        <label class="field control install__path" id="install-path-field">
           <span data-i18n="install.path">Target path</span>
           <input type="text" id="install-path" spellcheck="false" />
         </label>
 
+        <label class="field install__log">
+          <input type="checkbox" id="usage-log" />
+          <span data-i18n="install.usageLog">Log the rate limits</span>
+        </label>
+        <label class="field control install__path" id="usage-log-field" hidden>
+          <span data-i18n="install.usageLogPath">Log file</span>
+          <input type="text" id="usage-log-path" spellcheck="false" />
+        </label>
+        <p class="hint" data-i18n-html="install.usageLogHint"></p>
+
+        <div id="host-install" hidden>
+          <p class="hint" data-i18n-html="host.intro"></p>
+          <p class="hint"><code id="host-target"></code></p>
+          <button class="btn btn--primary install__btn" type="button" id="host-install-btn" data-i18n="host.install">Install</button>
+          <p class="hint" id="host-install-status" role="status"></p>
+        </div>
+
+        <div id="manual-install">
         <p class="hint" data-i18n-html="install.step1"></p>
         <button class="btn btn--primary install__btn" type="button" id="copy-script" data-i18n="install.copyScript">Copy script</button>
 
@@ -804,6 +883,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 
         <p class="hint" data-i18n-html="install.step4"></p>
         <textarea class="code code--line" id="verify-command" spellcheck="false" readonly aria-label="Verify command"></textarea>
+        </div>
       </div>
     </div>
   </section>
@@ -833,9 +913,13 @@ const SAMPLE_PAYLOAD = {
     "project_dir": "C:/Users/dev/projects/Claude Code",
     "added_dirs": [],
     "git_worktree": "feat/statusline-builder",
-    "repo": "statusline"
+    "repo": {
+      "host": "github.com",
+      "owner": "example",
+      "name": "statusline"
+    }
   },
-  "version": "2.1.227",
+  "version": "2.1.311",
   "output_style": {
     "name": "default"
   },
@@ -872,7 +956,43 @@ const SAMPLE_PAYLOAD = {
     "seven_day": {
       "used_percentage": 32.4,
       "resets_at": 1786788000
+    },
+    "spend_limit": {
+      "used_percentage": 38,
+      "resets_at": 1787900000,
+      "used_usd": 19,
+      "limit_usd": 50,
+      "period": "monthly"
     }
+  },
+  "prompt_cache": {
+    "warm": true,
+    "caching_observed": true,
+    "ttl": "1h",
+    "expires_at": 1786444560,
+    "requests": 24,
+    "misses": 1,
+    "expected_rebuilds": 0,
+    "hit_ratio": 0.94,
+    "cache_write_tokens": 61000,
+    "miss_recache_tokens": 12000,
+    "last_miss_at": 1786441000,
+    "last_miss_cause": {
+      "causes": [
+        "tools_changed"
+      ],
+      "tools_added": 2,
+      "tools_removed": 0
+    },
+    "miss_causes": {
+      "tools_changed": 1
+    },
+    "recache_tokens_if_cold": 184000
+  },
+  "pr": {
+    "number": 42,
+    "url": "https://github.com/example/statusline/pull/42",
+    "review_state": "pending"
   },
   "vim": {
     "mode": "INSERT"
@@ -903,7 +1023,18 @@ function detectLang() {
 
 const STRINGS = {
   de: {
-    'app.subtitle': 'Claude Code · Payload-Schema 2.1.227',
+    'app.subtitle': 'Claude Code · Payload-Schema 2.1.311',
+    'field.palette': 'Palette',
+    'palette.default': 'Standard',
+    'field.preset': 'Vorlage',
+    'preset.pick': 'Layout laden …',
+    'preset.classic': 'Klassisch',
+    'preset.minimal': 'Minimal',
+    'preset.budget': 'Budget & Limits',
+    'preset.cache': 'Cache im Blick',
+    'preset.focus': 'Fokus Kontext',
+    'preset.dashboard': 'Dashboard, 3 Zeilen',
+    'preset.undo': '↶ Vorlage zurücknehmen',
     'field.lines': 'Zeilen',
     'field.dim': 'Trenner gedimmt',
     'field.separator': 'Trenner',
@@ -939,6 +1070,14 @@ const STRINGS = {
     'row.labelAria': 'Label für {id}',
     'row.colorAria': 'Farbe für {id}',
     'row.blockAria': 'Text des Blocks',
+    'row.formAria': 'Darstellung für {id}',
+    'row.cells': 'Zellen',
+    'row.cellsAria': 'Anzahl Zellen für {id}',
+
+    'form.text': 'Text',
+    'form.bar': 'Balken',
+    'form.gauge': 'Füllstand',
+    'form.pace': 'Tempo',
 
     'fmt.basename': 'Ordnername',
     'fmt.last2': 'Letzte 2 Ebenen',
@@ -956,6 +1095,10 @@ const STRINGS = {
     'fmt.always': 'immer zeigen',
     'fmt.arrowInt': '▼▲ ganzzahlig',
     'fmt.arrowDecimal': '▼▲ 1 Nachkomma',
+    'fmt.arrowPace': '⇣⇡ Tempo-Pfeile',
+    'fmt.repoFull': 'owner/name',
+    'fmt.repoName': 'nur name',
+    'fmt.timer': 'Restzeit / kalt',
     'fmt.cats': 'Katzen',
     'fmt.traffic': 'Ampel',
     'fmt.weather': 'Wetter',
@@ -976,6 +1119,7 @@ const STRINGS = {
     'group.model': 'Modell',
     'group.workspace': 'Workspace',
     'group.context': 'Kontext',
+    'group.cache': 'Cache',
     'group.limits': 'Limits',
     'group.cost': 'Kosten',
     'group.derived': 'Abgeleitet',
@@ -1015,12 +1159,21 @@ const STRINGS = {
     'cheat.pngFailed': '{message} SVG herunterladen funktioniert als Ausweichweg.',
 
     'install.title': 'Installation',
+    'host.intro': 'Ein Klick schreibt das Skript in diese Datei und trägt es in die <code>settings.json</code> daneben ein. Was sich dabei ändert, wird vorher gesichert.',
+    'host.install': 'Installieren',
+    'host.installing': 'Wird installiert …',
+    'host.installed': 'Installiert nach {path}. Die Zeile erscheint beim nächsten Neuzeichnen.',
+    'host.backup': ' Sicherung: {files}.',
+    'host.failed': 'Nicht installiert: {message}',
     'install.path': 'Zielpfad',
+    'install.usageLog': 'Rate-Limits mitschreiben',
+    'install.usageLogPath': 'Log-Datei',
+    'install.usageLogHint': 'Claude Code gibt <code>rate_limits</code> nur an die Statusline weiter, und nur solange eine Session läuft. Eingeschaltet hängt das Skript bei jedem Aufruf eine JSON-Zeile an die Datei an — für ein Dashboard oder eine spätere Auswertung. Ab 5 MB wird nach <code>.1.jsonl</code> rotiert.',
     'install.step1': '<b>1.</b> Skript in die Zwischenablage. Der Knopf nimmt immer den Inhalt von <code>statusline.js</code> — unabhängig davon, welcher Tab oben offen ist.',
     'install.copyScript': 'Skript kopieren',
     'install.step2': '<b>2.</b> Zwischenablage in die Datei schreiben, in',
     'install.copyCommand': 'Befehl kopieren',
-    'install.step3': '<b>3.</b> In <code>~/.claude/settings.json</code> eintragen:',
+    'install.step3': '<b>3.</b> In <code>~/.claude/settings.json</code> eintragen. Zeigt die Zeile Restzeiten, sorgt <code>refreshInterval</code> dafür, dass sie auch im Leerlauf weiterlaufen:',
     'install.warn': 'Der Befehl muss mit <code>node</code> beginnen. Kommst du von einer <code>statusline.sh</code>, steht dort noch <code>bash</code> — dann läuft weiter das alte Skript und die Leiste bleibt leer. Die <code>.sh</code> selbst kann liegen bleiben.',
     'install.step4': '<b>4.</b> Gegenprobe — die erste Zeile der Datei muss <code>#!/usr/bin/env node</code> sein. Steht dort <code>{</code>, wurde versehentlich der <b>Config</b>-Tab kopiert statt <b>statusline.js</b>:',
 
@@ -1039,7 +1192,18 @@ const STRINGS = {
   },
 
   en: {
-    'app.subtitle': 'Claude Code · payload schema 2.1.227',
+    'app.subtitle': 'Claude Code · payload schema 2.1.311',
+    'field.palette': 'Palette',
+    'palette.default': 'Default',
+    'field.preset': 'Preset',
+    'preset.pick': 'Load a layout …',
+    'preset.classic': 'Classic',
+    'preset.minimal': 'Minimal',
+    'preset.budget': 'Budget & limits',
+    'preset.cache': 'Cache-aware',
+    'preset.focus': 'Context focus',
+    'preset.dashboard': 'Dashboard, 3 lines',
+    'preset.undo': '↶ undo preset',
     'field.lines': 'Lines',
     'field.dim': 'Dim separator',
     'field.separator': 'Separator',
@@ -1075,6 +1239,14 @@ const STRINGS = {
     'row.labelAria': 'Label for {id}',
     'row.colorAria': 'Colour for {id}',
     'row.blockAria': 'Block text',
+    'row.formAria': 'Display form for {id}',
+    'row.cells': 'Cells',
+    'row.cellsAria': 'Number of cells for {id}',
+
+    'form.text': 'Text',
+    'form.bar': 'Bar',
+    'form.gauge': 'Gauge',
+    'form.pace': 'Pace',
 
     'fmt.basename': 'Folder name',
     'fmt.last2': 'Last 2 levels',
@@ -1092,6 +1264,10 @@ const STRINGS = {
     'fmt.always': 'always show',
     'fmt.arrowInt': '▼▲ whole number',
     'fmt.arrowDecimal': '▼▲ 1 decimal',
+    'fmt.arrowPace': '⇣⇡ pace arrows',
+    'fmt.repoFull': 'owner/name',
+    'fmt.repoName': 'name only',
+    'fmt.timer': 'time left / cold',
     'fmt.cats': 'Cats',
     'fmt.traffic': 'Traffic light',
     'fmt.weather': 'Weather',
@@ -1112,6 +1288,7 @@ const STRINGS = {
     'group.model': 'Model',
     'group.workspace': 'Workspace',
     'group.context': 'Context',
+    'group.cache': 'Cache',
     'group.limits': 'Limits',
     'group.cost': 'Cost',
     'group.derived': 'Derived',
@@ -1151,12 +1328,21 @@ const STRINGS = {
     'cheat.pngFailed': '{message} Downloading the SVG works as a fallback.',
 
     'install.title': 'Install',
+    'host.intro': 'One click writes the script to this file and adds it to the <code>settings.json</code> next to it. Whatever this changes is backed up first.',
+    'host.install': 'Install',
+    'host.installing': 'Installing …',
+    'host.installed': 'Installed to {path}. The line shows on the next redraw.',
+    'host.backup': ' Backup: {files}.',
+    'host.failed': 'Not installed: {message}',
     'install.path': 'Target path',
+    'install.usageLog': 'Log the rate limits',
+    'install.usageLogPath': 'Log file',
+    'install.usageLogHint': 'Claude Code hands <code>rate_limits</code> to the status line only, and only while a session runs. Switched on, the script appends one JSON line to the file on every call — for a dashboard or for later analysis. Past 5 MB it rotates to <code>.1.jsonl</code>.',
     'install.step1': '<b>1.</b> Put the script on the clipboard. This button always takes the contents of <code>statusline.js</code>, whichever tab is open above.',
     'install.copyScript': 'Copy script',
     'install.step2': '<b>2.</b> Write the clipboard into the file, in',
     'install.copyCommand': 'Copy command',
-    'install.step3': '<b>3.</b> Add this to <code>~/.claude/settings.json</code>:',
+    'install.step3': '<b>3.</b> Add this to <code>~/.claude/settings.json</code>. When the line shows time left, <code>refreshInterval</code> keeps it ticking while Claude Code sits idle:',
     'install.warn': 'The command has to start with <code>node</code>. Coming from a <code>statusline.sh</code>, it still says <code>bash</code> — then the old script keeps running and the line stays blank. The <code>.sh</code> itself can stay where it is.',
     'install.step4': '<b>4.</b> Check it — the first line of the file must be <code>#!/usr/bin/env node</code>. A leading <code>{</code> means the <b>Config</b> tab was copied instead of <b>statusline.js</b>:',
 
@@ -1261,9 +1447,26 @@ function fmtCountdown(resetsAtMs, nowMs) {
   return target - now <= 0 ? 'now' : fmtDuration(target - now);
 }
 
+// Takes seconds. Zero or less means the timer has run out, which for the
+// prompt cache reads "cold"; the last minute counts down in seconds.
+function fmtTimer(seconds, opts = {}) {
+  const v = Number(seconds);
+  if (!Number.isFinite(v)) return null;
+  if (v <= 0) return opts.coldLabel || 'cold';
+  if (v < 60) return Math.ceil(v) + 's';
+  return fmtDuration(v * 1000);
+}
+
 function fmtCurrency(usd) {
   const v = Number(usd);
   return Number.isFinite(v) ? '$' + v.toFixed(2) : null;
+}
+
+// Round amounts stay round — a $50 limit reads "$50", not "$50.00".
+function fmtMoney(usd) {
+  const v = Number(usd);
+  if (!Number.isFinite(v)) return null;
+  return '$' + (Number.isInteger(v) ? String(v) : v.toFixed(2));
 }
 
 function fmtPath(p, opts = {}) {
@@ -1296,8 +1499,12 @@ function fmtBool(v, opts = {}) {
 }
 
 // ---------- src/derive.js ----------
-// Metrics that are not present in the payload and have to be computed from the
-// weekly rate-limit bucket. All of them return null when the bucket is absent.
+// Metrics that are not present in the payload and have to be computed from it.
+// All of them return null when the fields they need are absent.
+//
+// A derived value is a number or a string, or { value, meter } when what is
+// shown and what drives the colour differ — a countdown that is coloured by
+// the share of its window that is left, say.
 
 
 const WINDOW_MS = 7 * 24 * 3600 * 1000;
@@ -1354,6 +1561,127 @@ function worstMeter(payload) {
 
 function mood(payload) {
   return worstMeter(payload);
+}
+
+// ---- any rate-limit bucket ----
+//
+// The weekly helpers above predate the five-hour and spend buckets. The ones
+// below work on all three: five_hour, seven_day and the gateway spend_limit,
+// whose window length follows its period.
+
+const HOUR_MS = 3600 * 1000;
+
+const WINDOW_LENGTHS = { five_hour: 5 * HOUR_MS, seven_day: WINDOW_MS };
+const SPEND_PERIODS = { daily: 24 * HOUR_MS, weekly: WINDOW_MS, monthly: 30 * 24 * HOUR_MS };
+
+// A value that is really there. Number(null) is 0, which would turn a missing
+// field into a confident zero.
+const present = v => (v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
+
+function bucketWindow(payload, name, now) {
+  const limits = payload && payload.rate_limits;
+  const bucket = limits && typeof limits === 'object' ? limits[name] : null;
+  if (!bucket || typeof bucket !== 'object') return null;
+  const resetsAt = parseResetsAt(bucket.resets_at);
+  const used = present(bucket.used_percentage);
+  if (resetsAt === null || used === null) return null;
+  const length = name === 'spend_limit'
+    ? (SPEND_PERIODS[bucket.period] || SPEND_PERIODS.monthly)
+    : WINDOW_LENGTHS[name];
+  if (!length) return null;
+  const elapsedMs = Math.min(length, Math.max(0, length - (resetsAt - now)));
+  return { used, resetsAt, length, elapsedMs, elapsed: (elapsedMs / length) * 100 };
+}
+
+// Percentage points ahead of (positive) or behind (negative) the clock in the
+// five-hour window — the same idea as evenBurn, for the shorter bucket.
+function evenBurn5h(payload, now) {
+  const w = bucketWindow(payload, 'five_hour', now);
+  return w ? w.used - w.elapsed : null;
+}
+
+// Ten minutes into a window the average rate still says little.
+const RUN_OUT_MIN_ELAPSED_MS = 10 * 60 * 1000;
+const RUN_OUT_LABELS = { five_hour: '5h', seven_day: '7d', spend_limit: '$' };
+
+// The bucket that hits 100% first at the average rate since its window opened,
+// if that happens before it resets. Stateless, so the rate is the window's
+// average, not the last few minutes'. The meter is the minutes left, which is
+// what the colour thresholds look at.
+function runOut(payload, now) {
+  let best = null;
+  for (const name of ['five_hour', 'seven_day', 'spend_limit']) {
+    const w = bucketWindow(payload, name, now);
+    if (!w || w.used <= 0 || w.used >= 100 || w.elapsedMs < RUN_OUT_MIN_ELAPSED_MS) continue;
+    const at = now + (100 - w.used) * (w.elapsedMs / w.used);
+    if (at >= w.resetsAt) continue;
+    if (!best || at < best.at) best = { name, at };
+  }
+  if (!best) return null;
+  return { value: RUN_OUT_LABELS[best.name] + ' ' + fmtDuration(best.at - now), meter: (best.at - now) / 60000 };
+}
+
+// Dollars per wall-clock hour. Under a minute the rate is mostly noise.
+function costRate(payload) {
+  const cost = payload && payload.cost;
+  const usd = present(cost && cost.total_cost_usd);
+  const ms = present(cost && cost.total_duration_ms);
+  if (usd === null || ms === null || ms < 60000) return null;
+  return usd / (ms / HOUR_MS);
+}
+
+function spendUsd(payload) {
+  const s = payload && payload.rate_limits && payload.rate_limits.spend_limit;
+  if (!s || typeof s !== 'object') return null;
+  const used = present(s.used_usd);
+  if (used === null) return null;
+  const limit = present(s.limit_usd);
+  return {
+    value: fmtMoney(used) + (limit === null ? '' : '/' + fmtMoney(limit)),
+    meter: present(s.used_percentage)
+  };
+}
+
+// ---- prompt cache ----
+
+// Seconds until the cached prefix goes cold, zero once it has. The meter is
+// the share of the TTL that is left, so a 5m and a 1h cache colour alike.
+function cacheTimer(payload, now) {
+  const pc = payload && payload.prompt_cache;
+  // Without observed caching there is nothing to go cold — the provider simply
+  // does not report cache tokens.
+  if (!pc || typeof pc !== 'object' || pc.caching_observed !== true) return null;
+  const ttl = pc.ttl === '1h' ? 3600 : 300;
+  const expires = parseResetsAt(pc.expires_at);
+  const left = pc.warm === true && expires !== null ? Math.max(0, (expires - now) / 1000) : 0;
+  return { value: left, meter: Math.min(100, (left / ttl) * 100) };
+}
+
+function cacheHit(payload) {
+  const pc = payload && payload.prompt_cache;
+  if (!pc || typeof pc !== 'object') return null;
+  const ratio = present(pc.hit_ratio);
+  // The first request only writes the cache, so its 0% says nothing yet.
+  if (ratio === null || !(Number(pc.requests) > 1)) return null;
+  return ratio * 100;
+}
+
+// "tools_changed" reads better as "tools changed".
+function cacheCause(payload) {
+  const cause = payload && payload.prompt_cache && payload.prompt_cache.last_miss_cause;
+  const first = cause && Array.isArray(cause.causes) ? cause.causes[0] : null;
+  return typeof first === 'string' && first ? first.replace(/_/g, ' ') : null;
+}
+
+// ---- pull request ----
+
+// GitLab merge requests are conventionally written !N, GitHub PRs #N.
+function prRef(payload) {
+  const pr = payload && payload.pr;
+  if (!pr || typeof pr !== 'object') return null;
+  const n = present(pr.number);
+  if (n === null) return null;
+  return (pr.kind === 'mr' ? '!' : '#') + n;
 }
 
 // ---------- src/color.js ----------
@@ -1413,6 +1741,8 @@ function ansiWrap(text, hex, opts = {}) {
   if (opts.dim) codes.push('2');
   const colour = hexToAnsi(hex);
   if (colour) codes.push(colour);
+  const background = hexToRgb(opts.bg);
+  if (background) codes.push('48;2;' + background.join(';'));
   if (!codes.length) return text;
   return ESC + '[' + codes.join(';') + 'm' + text + ESC + '[0m';
 }
@@ -1427,6 +1757,7 @@ const GROUPS = [
   { id: 'model', label: 'Modell', emoji: '🤖' },
   { id: 'workspace', label: 'Workspace', emoji: '📁' },
   { id: 'context', label: 'Kontext', emoji: '🧠' },
+  { id: 'cache', label: 'Cache', emoji: '💾' },
   { id: 'limits', label: 'Limits', emoji: '⏱️' },
   { id: 'cost', label: 'Kosten', emoji: '💰' },
   { id: 'derived', label: 'Abgeleitet', emoji: '📈' },
@@ -1447,6 +1778,18 @@ const BURN = {
   mode: 'threshold',
   stops: [[-100, '#7ec699'], [0, '#e0c46c'], [10, '#e06c75']]
 };
+// Under half an hour to run-out turns red, before that orange.
+const RUN_OUT = {
+  mode: 'threshold',
+  stops: [[0, '#e06c75'], [30, '#e5a95f']]
+};
+// Review states of a pull request, through PR_STATE_SCALE below.
+const PR_STATE = {
+  mode: 'threshold',
+  stops: [[0, '#7ec699'], [1, '#8a90a0'], [2, '#e0c46c'], [3, '#e06c75']]
+};
+const PR_STATE_SCALE = { approved: 0, draft: 1, pending: 2, changes_requested: 3 };
+
 const plain = value => ({ mode: 'static', value });
 
 const TEXT = plain('#c8ccd4');
@@ -1455,6 +1798,8 @@ const ACCENT = plain('#a78bfa');
 const GREEN = plain('#7ec699');
 const RED = plain('#e06c75');
 const BLUE = plain('#6cb6ff');
+const YELLOW = plain('#e0c46c');
+const ORANGE = plain('#e5a95f');
 
 const MOOD_STOPS = [[0, '😺'], [30, '😼'], [50, '🙀'], [70, '😾']];
 
@@ -1478,7 +1823,15 @@ const DERIVED = {
     const pct = Number(p && p.context_window && p.context_window.remaining_percentage);
     if (!Number.isFinite(size) || !Number.isFinite(pct)) return null;
     return (size * pct) / 100;
-  }
+  },
+  evenBurn5h: (p, now) => evenBurn5h(p, now),
+  runOut: (p, now) => runOut(p, now),
+  costRate: p => costRate(p),
+  spendUsd: p => spendUsd(p),
+  cacheTimer: (p, now) => cacheTimer(p, now),
+  cacheHit: p => cacheHit(p),
+  cacheCause: p => cacheCause(p),
+  prRef: p => prRef(p)
 };
 
 function getPath(obj, path) {
@@ -1518,6 +1871,17 @@ function applyFormat(raw, format, now) {
     case 'currency':
       out = fmtCurrency(raw);
       break;
+    case 'timer':
+      out = fmtTimer(raw, f);
+      break;
+    case 'repo':
+      // workspace.repo is { host, owner, name }; older payloads sent a string.
+      if (typeof raw === 'string') out = raw;
+      else if (raw && typeof raw === 'object') {
+        const name = raw.name ? String(raw.name) : '';
+        out = f.mode === 'name' ? name : [raw.owner ? String(raw.owner) : '', name].filter(Boolean).join('/');
+      }
+      break;
     case 'bool':
       out = fmtBool(raw, f);
       break;
@@ -1529,7 +1893,8 @@ function applyFormat(raw, format, now) {
     case 'arrow': {
       const v = Number(raw);
       if (!Number.isFinite(v)) break;
-      const arrow = v < -0.5 ? '▼' : v > 0.5 ? '▲' : '▬';
+      const glyphs = f.glyphs === 'pace' ? ['⇣', '⇡', '±'] : ['▼', '▲', '▬'];
+      const arrow = v < -0.5 ? glyphs[0] : v > 0.5 ? glyphs[1] : glyphs[2];
       out = arrow + Math.abs(v).toFixed(f.decimals || 0);
       break;
     }
@@ -1542,6 +1907,8 @@ function applyFormat(raw, format, now) {
       break;
     }
     default: {
+      // An object has no text form; printing "[object Object]" helps nobody.
+      if (raw && typeof raw === 'object') break;
       let s = raw === null || raw === undefined ? null : String(raw);
       if (s !== null && f.slice) s = s.slice(0, f.slice);
       out = s === null ? null : fmtText(s, { max: f.max });
@@ -1558,6 +1925,7 @@ function getValue(segment, payload, now) {
   if (!segment || !segment.source) return null;
   const at = now === undefined ? Date.now() : now;
   let raw = null;
+  let meter = null;
 
   try {
     if (segment.source.kind === 'literal') {
@@ -1565,6 +1933,10 @@ function getValue(segment, payload, now) {
     } else if (segment.source.kind === 'derived') {
       const fn = DERIVED[segment.source.fn];
       raw = fn ? fn(payload, at) : null;
+      if (raw && typeof raw === 'object' && 'value' in raw) {
+        meter = raw.meter;
+        raw = raw.value;
+      }
     } else {
       raw = getPath(payload, segment.source.path);
     }
@@ -1578,7 +1950,7 @@ function getValue(segment, payload, now) {
   const display = applyFormat(raw, segment.format, at);
   if (display === null) return null;
 
-  let colorValue = Number(raw);
+  let colorValue = meter === null || meter === undefined ? Number(raw) : Number(meter);
   if (!Number.isFinite(colorValue)) {
     const scale = segment.scaleMap;
     colorValue = scale && scale[String(raw)] !== undefined ? scale[String(raw)] : null;
@@ -1609,7 +1981,7 @@ const CATALOG = [
   // model
   seg('model', 'model', 'model', '🦄', path('model.display_name'), { type: 'text' }, ACCENT),
   seg('model_id', 'model', 'id', '🔖', path('model.id'), { type: 'text' }, MUTED),
-  seg('effort', 'model', 'effort', '🎚️', path('effort.level'), { type: 'text' }, USAGE, { scaleMap: EFFORT_SCALE }),
+  seg('effort', 'model', 'effort', '🎚️', path('effort.level'), { type: 'text' }, USAGE, { scaleMap: EFFORT_SCALE, meter: true }),
   seg('fast_mode', 'model', 'fast', '⚡', path('fast_mode'), { type: 'bool', onLabel: 'fast' }, plain('#e0c46c')),
   seg('thinking', 'model', 'think', '💭', path('thinking.enabled'), { type: 'bool', onLabel: 'think' }, MUTED),
   seg('version', 'model', 'version', '🏷', path('version'), { type: 'text', prefix: 'v' }, MUTED),
@@ -1618,15 +1990,16 @@ const CATALOG = [
   seg('project_dir', 'workspace', 'project', '📁', path('workspace.project_dir'), { type: 'path', mode: 'basename' }, BLUE),
   seg('current_dir', 'workspace', 'dir', '📂', path('workspace.current_dir'), { type: 'path', mode: 'basename' }, TEXT),
   seg('git_worktree', 'workspace', 'branch', '🌿', path('workspace.git_worktree'), { type: 'text', max: 28 }, GREEN),
-  seg('repo', 'workspace', 'repo', '📦', path('workspace.repo'), { type: 'text' }, TEXT),
+  seg('repo', 'workspace', 'repo', '📦', path('workspace.repo'), { type: 'repo', mode: 'full' }, TEXT),
   seg('worktree_name', 'workspace', 'worktree', '🌳', path('worktree.name'), { type: 'text' }, GREEN),
   seg('worktree_branch', 'workspace', 'wt-branch', '🌿', path('worktree.branch'), { type: 'text' }, GREEN),
   seg('added_dirs', 'workspace', 'added', '➕', path('workspace.added_dirs'), { type: 'count', prefix: '+' }, MUTED),
-  seg('pr', 'workspace', 'pr', '🔀', path('pr.number'), { type: 'raw', prefix: '#' }, BLUE),
+  seg('pr', 'workspace', 'pr', '🔀', derived('prRef'), { type: 'raw' }, BLUE),
+  seg('pr_state', 'workspace', 'review', '👀', path('pr.review_state'), { type: 'text' }, PR_STATE, { scaleMap: PR_STATE_SCALE }),
 
   // context
-  seg('ctx_used', 'context', 'ctx', '🧠', path('context_window.used_percentage'), { type: 'percent', decimals: 0 }, USAGE),
-  seg('ctx_remaining', 'context', 'left', '🧠', path('context_window.remaining_percentage'), { type: 'percent', decimals: 0 }, INVERSE),
+  seg('ctx_used', 'context', 'ctx', '🧠', path('context_window.used_percentage'), { type: 'percent', decimals: 0 }, USAGE, { meter: true }),
+  seg('ctx_remaining', 'context', 'left', '🧠', path('context_window.remaining_percentage'), { type: 'percent', decimals: 0 }, INVERSE, { meter: true }),
   seg('ctx_left_tokens', 'context', 'left', '🧠', derived('contextLeftTokens'), { type: 'number' }, MUTED),
   seg('ctx_window_size', 'context', 'window', '🪟', path('context_window.context_window_size'), { type: 'number' }, MUTED),
   seg('tokens_in', 'context', 'in', '↑', path('context_window.total_input_tokens'), { type: 'number' }, MUTED, { showEmoji: true }),
@@ -1634,11 +2007,20 @@ const CATALOG = [
   seg('tokens_cache_read', 'context', 'cache', '♻️', path('context_window.current_usage.cache_read_input_tokens'), { type: 'number' }, MUTED),
   seg('exceeds_200k', 'context', 'big', '📈', path('exceeds_200k_tokens'), { type: 'bool', onLabel: '200k+' }, plain('#e0c46c')),
 
+  // cache
+  seg('cache_timer', 'cache', 'cache', '💾', derived('cacheTimer'), { type: 'timer' }, INVERSE, { meter: true }),
+  seg('cache_hit', 'cache', 'hit', '📥', derived('cacheHit'), { type: 'percent', decimals: 0 }, INVERSE, { meter: true }),
+  seg('cache_misses', 'cache', 'misses', '💥', path('prompt_cache.misses'), { type: 'count' }, ORANGE),
+  seg('cache_cause', 'cache', 'miss', '🔍', derived('cacheCause'), { type: 'text', max: 24 }, MUTED),
+
   // limits
-  seg('limit_5h', 'limits', '5h', '🔥', path('rate_limits.five_hour.used_percentage'), { type: 'percent', decimals: 0 }, USAGE),
+  seg('limit_5h', 'limits', '5h', '🔥', path('rate_limits.five_hour.used_percentage'), { type: 'percent', decimals: 0 }, USAGE, { meter: true, window: 'five_hour' }),
   seg('limit_5h_reset', 'limits', '5h reset', '⏳', path('rate_limits.five_hour.resets_at'), { type: 'countdown' }, MUTED),
-  seg('limit_7d', 'limits', '7d', '🎯', path('rate_limits.seven_day.used_percentage'), { type: 'percent', decimals: 0 }, USAGE),
+  seg('limit_7d', 'limits', '7d', '🎯', path('rate_limits.seven_day.used_percentage'), { type: 'percent', decimals: 0 }, USAGE, { meter: true, window: 'seven_day' }),
   seg('limit_7d_reset', 'limits', '7d reset', '📅', path('rate_limits.seven_day.resets_at'), { type: 'countdown' }, MUTED),
+  seg('spend', 'limits', 'spend', '💳', path('rate_limits.spend_limit.used_percentage'), { type: 'percent', decimals: 0 }, USAGE, { meter: true, window: 'spend_limit' }),
+  seg('spend_usd', 'limits', 'spent', '💵', derived('spendUsd'), { type: 'raw' }, USAGE),
+  seg('spend_reset', 'limits', 'spend reset', '🗓️', path('rate_limits.spend_limit.resets_at'), { type: 'countdown' }, MUTED),
 
   // cost
   seg('cost_usd', 'cost', 'cost', '💰', path('cost.total_cost_usd'), { type: 'currency' }, plain('#e0c46c')),
@@ -1647,11 +2029,14 @@ const CATALOG = [
   seg('lines_added', 'cost', 'added', '➕', path('cost.total_lines_added'), { type: 'number', prefix: '+' }, GREEN),
   seg('lines_removed', 'cost', 'removed', '➖', path('cost.total_lines_removed'), { type: 'number', prefix: '-' }, RED),
   seg('lines_delta', 'cost', 'lines', '📝', derived('linesDelta'), { type: 'raw' }, GREEN),
+  seg('cost_rate', 'cost', 'rate', '💸', derived('costRate'), { type: 'currency', suffix: '/h' }, YELLOW),
 
   // derived
-  seg('weekly_today_left', 'derived', 'today', '📆', derived('todayLeft'), { type: 'percent', decimals: 0, suffix: 't' }, INVERSE),
+  seg('weekly_today_left', 'derived', 'today', '📆', derived('todayLeft'), { type: 'percent', decimals: 0, suffix: 't' }, INVERSE, { meter: true }),
   seg('weekly_pace', 'derived', 'pace', '🏃', derived('pace'), { type: 'percent', decimals: 0, suffix: '/d' }, INVERSE),
   seg('weekly_even_burn', 'derived', 'burn', '', derived('evenBurn'), { type: 'arrow', decimals: 0 }, BURN, { showEmoji: false }),
+  seg('limit_5h_burn', 'derived', 'burn 5h', '', derived('evenBurn5h'), { type: 'arrow', decimals: 0, glyphs: 'pace' }, BURN, { showEmoji: false }),
+  seg('run_out', 'derived', 'run-out', '⏰', derived('runOut'), { type: 'raw' }, RUN_OUT),
   seg('mood', 'derived', 'mood', '', derived('mood'), { type: 'emojiScale', stops: MOOD_STOPS }, MUTED, { showEmoji: false }),
 
   // status
@@ -1684,7 +2069,8 @@ const HELP = {
   worktree_name: 'Name des isolierten Worktrees, wenn mit --worktree gearbeitet wird.',
   worktree_branch: 'Branch innerhalb des isolierten Worktrees.',
   added_dirs: 'Anzahl zusätzlich freigegebener Verzeichnisse außerhalb des Projekts.',
-  pr: 'Nummer des Pull Requests, an dem diese Session hängt.',
+  pr: 'Pull Request des aktuellen Branches — #12 auf GitHub, !12 für einen GitLab-Merge-Request.',
+  pr_state: 'Review-Status des Pull Requests: approved, pending, changes_requested oder draft.',
 
   ctx_used: 'Wie voll das Kontextfenster dieses Chats ist. Setzt sich mit /clear zurück.',
   ctx_remaining: 'Wie viel vom Kontextfenster noch frei ist — Gegenstück zu ctx.',
@@ -1695,10 +2081,18 @@ const HELP = {
   tokens_cache_read: 'Aus dem Prompt-Cache gelesene Tokens — die sind deutlich billiger.',
   exceeds_200k: 'Meldet, dass die Session über 200k Tokens hinaus ist.',
 
+  cache_timer: 'Restzeit, bis der Prompt-Cache kalt wird. Danach muss der ganze Kontext neu und teuer geschrieben werden.',
+  cache_hit: 'Anteil der Eingabe, der aus dem Cache kam. Erscheint ab der zweiten Anfrage.',
+  cache_misses: 'Anfragen, bei denen der Cache unerwartet geschrumpft ist. Bleibt leer, solange es keine gab.',
+  cache_cause: 'Vermutete Ursache des letzten Cache-Misses, etwa tools changed oder ttl expired 5m.',
+
   limit_5h: 'Verbrauch im laufenden 5-Stunden-Fenster. Kommt vom Server, wie /usage.',
   limit_5h_reset: 'Countdown bis das 5-Stunden-Fenster zurückgesetzt wird.',
   limit_7d: 'Verbrauch im laufenden Wochenfenster. Kommt vom Server, wie /usage.',
   limit_7d_reset: 'Countdown bis das Wochenfenster zurückgesetzt wird.',
+  spend: 'Verbrauch des Ausgabenlimits hinter einem Claude-Gateway. Ohne Gateway bleibt das Segment leer.',
+  spend_usd: 'Bisherige Ausgaben im Gateway-Zeitraum und das Limit in US-Dollar.',
+  spend_reset: 'Countdown bis der Zeitraum des Ausgabenlimits neu beginnt.',
 
   cost_usd: 'Bisherige Kosten dieser Session in US-Dollar.',
   duration: 'Wanduhr-Zeit seit Beginn der Session.',
@@ -1706,10 +2100,13 @@ const HELP = {
   lines_added: 'In dieser Session hinzugefügte Codezeilen.',
   lines_removed: 'In dieser Session entfernte Codezeilen.',
   lines_delta: 'Hinzugefügte und entfernte Zeilen dieser Session in einem Segment.',
+  cost_rate: 'Kosten pro Stunde Wanduhr-Zeit, gemittelt über die ganze Session.',
 
   weekly_today_left: 'Wie viel vom heutigen Anteil am Wochenlimit noch übrig ist. 0 heißt: für heute aufgebraucht, negativ heißt: du greifst auf morgen vor.',
   weekly_pace: 'Wie viel Prozent pro Tag du ab jetzt verbrauchen darfst, um das Wochenlimit gerade zu erreichen.',
   weekly_even_burn: 'Abstand zur gleichmäßigen Verbrauchslinie. ▼ heißt unter Plan, ▲ heißt du bist vor dem Reset am Limit.',
+  limit_5h_burn: 'Prozentpunkte vor (⇡) oder hinter (⇣) der Uhr im 5-Stunden-Fenster.',
+  run_out: 'Wann das erste Limit beim bisherigen Tempo voll ist — nur, wenn das vor seinem Reset passiert.',
   mood: 'Fasst den schlechtesten der drei Messwerte — Kontext, 5h, 7d — in einem Emoji zusammen.',
 
   vim_mode: 'Aktueller Vim-Modus, wenn die Vim-Eingabe eingeschaltet ist.',
@@ -1738,7 +2135,8 @@ const HELP_EN = {
   worktree_name: 'Name of the isolated worktree when running with --worktree.',
   worktree_branch: 'Branch inside the isolated worktree.',
   added_dirs: 'How many extra directories outside the project were made available.',
-  pr: 'Number of the pull request this session is attached to.',
+  pr: 'Pull request of the current branch — #12 on GitHub, !12 for a GitLab merge request.',
+  pr_state: 'Review state of the pull request: approved, pending, changes_requested or draft.',
 
   ctx_used: 'How full this chat’s context window is. Resets with /clear.',
   ctx_remaining: 'How much of the context window is still free — the counterpart to ctx.',
@@ -1749,10 +2147,18 @@ const HELP_EN = {
   tokens_cache_read: 'Tokens served from the prompt cache — those are far cheaper.',
   exceeds_200k: 'Flags that the session has passed 200k tokens.',
 
+  cache_timer: 'Time until the prompt cache goes cold. After that the whole context has to be written again, at full price.',
+  cache_hit: 'Share of the input that was read from the cache. Appears from the second request on.',
+  cache_misses: 'Requests where the cache shrank unexpectedly. Stays empty while there were none.',
+  cache_cause: 'Likely cause of the last cache miss, such as tools changed or ttl expired 5m.',
+
   limit_5h: 'Usage inside the running 5-hour window. Server-side, same as /usage.',
   limit_5h_reset: 'Countdown until the 5-hour window resets.',
   limit_7d: 'Usage inside the running weekly window. Server-side, same as /usage.',
   limit_7d_reset: 'Countdown until the weekly window resets.',
+  spend: 'Use of the spend limit behind a Claude gateway. Without a gateway the segment stays empty.',
+  spend_usd: 'Spend so far in the gateway period, and the limit, in US dollars.',
+  spend_reset: 'Countdown until the spend limit period starts over.',
 
   cost_usd: 'What this session has cost so far, in US dollars.',
   duration: 'Wall-clock time since the session started.',
@@ -1760,10 +2166,13 @@ const HELP_EN = {
   lines_added: 'Lines of code added in this session.',
   lines_removed: 'Lines of code removed in this session.',
   lines_delta: 'Lines added and removed in this session, in one segment.',
+  cost_rate: 'Cost per wall-clock hour, averaged over the whole session.',
 
   weekly_today_left: 'How much of today’s share of the weekly limit is left. 0 means done for today, negative means you are eating into tomorrow.',
   weekly_pace: 'How many per cent per day you may spend from now on to just reach the weekly limit.',
   weekly_even_burn: 'Distance from an even burn line. ▼ means under plan, ▲ means you will cap before the reset.',
+  limit_5h_burn: 'Percentage points ahead of (⇡) or behind (⇣) the clock in the five-hour window.',
+  run_out: 'When the first limit fills up at the pace so far — shown only if that happens before it resets.',
   mood: 'Folds the worst of the three meters — context, 5h, 7d — into a single emoji.',
 
   vim_mode: 'The current vim mode when vim input is switched on.',
@@ -1783,6 +2192,25 @@ function helpText(segment, lang) {
 }
 
 const CATALOG_BY_ID = CATALOG.reduce((acc, s) => { acc[s.id] = s; return acc; }, {});
+
+// A saved segment's fields win over the catalogue, so a catalogue fix never
+// reaches a layout saved before it. The fixes listed here have to win anyway.
+function upgradeSegment(segment) {
+  // workspace.repo became an object; the old text format printed it as
+  // "[object Object]".
+  if (segment && segment.id === 'repo' && (!segment.format || segment.format.type !== 'repo')) {
+    return { ...segment, format: { ...CATALOG_BY_ID.repo.format } };
+  }
+  return segment;
+}
+
+// Which display forms a segment can take. Every meter can be a bar or a
+// gauge; the pace bar also needs the rate-limit window it sits in.
+function widgetsFor(segment) {
+  const base = segment && (CATALOG_BY_ID[segment.id] || segment);
+  if (!base || !base.meter) return ['text'];
+  return base.window ? ['text', 'bar', 'gauge', 'pace'] : ['text', 'bar', 'gauge'];
+}
 
 // Free-text blocks. They are not part of the catalogue — the user creates them —
 // but they behave like any other segment, so they can be dragged between the
@@ -1823,6 +2251,146 @@ const REFERENCE_ORDER = [
   'ctx_used', 'lines_delta', 'limit_5h', 'limit_5h_reset', 'mood'
 ];
 
+// ---------- src/presets.js ----------
+// Colour palettes and starting layouts.
+//
+// A palette is a set of roles — text, muted, accent, the meter colours and the
+// bar track. Switching palettes swaps every colour that plays one of those
+// roles for its counterpart in the new palette, so a colour picked by hand
+// stays as it is. Nothing here reaches the generated script: a palette only
+// rewrites the colours in the config, and a preset only fills it.
+
+
+const ROLES = ['text', 'muted', 'accent', 'green', 'red', 'blue', 'yellow', 'orange', 'track', 'elapsed'];
+
+const definePalette = (id, name, bg, colors) => ({ id, name, bg, colors });
+
+// The first entry is the catalogue's own colours. Within a palette no two
+// roles share a hex, or switching away from it could not tell them apart.
+const PALETTES = [
+  definePalette('default', '', null, {
+    text: '#c8ccd4', muted: '#8a90a0', accent: '#a78bfa', green: '#7ec699', red: '#e06c75',
+    blue: '#6cb6ff', yellow: '#e0c46c', orange: '#e5a95f', track: '#3e4451', elapsed: '#7f848e'
+  }),
+  definePalette('catppuccin-mocha', 'Catppuccin Mocha', '#1e1e2e', {
+    text: '#cdd6f4', muted: '#9399b2', accent: '#cba6f7', green: '#a6e3a1', red: '#f38ba8',
+    blue: '#89b4fa', yellow: '#f9e2af', orange: '#fab387', track: '#45475a', elapsed: '#7f849c'
+  }),
+  definePalette('dracula', 'Dracula', '#282a36', {
+    text: '#f8f8f2', muted: '#6272a4', accent: '#bd93f9', green: '#50fa7b', red: '#ff5555',
+    blue: '#8be9fd', yellow: '#f1fa8c', orange: '#ffb86c', track: '#44475a', elapsed: '#7b84b0'
+  }),
+  definePalette('nord', 'Nord', '#2e3440', {
+    text: '#d8dee9', muted: '#7b88a1', accent: '#b48ead', green: '#a3be8c', red: '#bf616a',
+    blue: '#88c0d0', yellow: '#ebcb8b', orange: '#d08770', track: '#3b4252', elapsed: '#616e88'
+  }),
+  definePalette('tokyo-night', 'Tokyo Night', '#1a1b26', {
+    text: '#c0caf5', muted: '#737aa2', accent: '#bb9af7', green: '#9ece6a', red: '#f7768e',
+    blue: '#7aa2f7', yellow: '#e0af68', orange: '#ff9e64', track: '#3b4261', elapsed: '#565f89'
+  }),
+  definePalette('gruvbox', 'Gruvbox', '#282828', {
+    text: '#ebdbb2', muted: '#928374', accent: '#d3869b', green: '#b8bb26', red: '#fb4934',
+    blue: '#83a598', yellow: '#fabd2f', orange: '#fe8019', track: '#504945', elapsed: '#7c6f64'
+  }),
+  definePalette('rose-pine', 'Rosé Pine', '#191724', {
+    text: '#e0def4', muted: '#908caa', accent: '#c4a7e7', green: '#9ccfd8', red: '#eb6f92',
+    blue: '#3e8fb0', yellow: '#f6c177', orange: '#ebbcba', track: '#26233a', elapsed: '#6e6a86'
+  }),
+  definePalette('catppuccin-latte', 'Catppuccin Latte', '#eff1f5', {
+    text: '#4c4f69', muted: '#8c8fa1', accent: '#8839ef', green: '#40a02b', red: '#d20f39',
+    blue: '#1e66f5', yellow: '#df8e1d', orange: '#fe640b', track: '#ccd0da', elapsed: '#9ca0b0'
+  })
+];
+
+const PALETTES_BY_ID = PALETTES.reduce((acc, p) => { acc[p.id] = p; return acc; }, {});
+
+function paletteById(id) {
+  return PALETTES_BY_ID[id] || PALETTES[0];
+}
+
+function swapper(fromId, toId) {
+  const from = paletteById(fromId).colors;
+  const to = paletteById(toId).colors;
+  const map = {};
+  for (const role of ROLES) map[from[role].toLowerCase()] = to[role];
+  return hex => (typeof hex === 'string' && map[hex.toLowerCase()]) || hex;
+}
+
+// Returns a new colour spec; the catalogue's specs are shared between
+// segments, so they must never be changed in place.
+function recolor(spec, fromId, toId) {
+  if (!spec || typeof spec !== 'object' || fromId === toId) return spec;
+  const swap = swapper(fromId, toId);
+  if (spec.mode === 'static') return { ...spec, value: swap(spec.value) };
+  if (spec.mode === 'threshold') {
+    return { ...spec, stops: (spec.stops || []).map(stop => [stop[0], swap(stop[1])]) };
+  }
+  if (spec.mode === 'gradient') return { ...spec, from: swap(spec.from), to: swap(spec.to) };
+  return spec;
+}
+
+function applyPalette(segments, fromId, toId) {
+  return (segments || []).map(s => ({ ...s, color: recolor(s.color, fromId, toId) }));
+}
+
+// ---- starting layouts ----
+
+const layoutItem = (id, extra) => ({ id, ...(extra || {}) });
+const paced = id => layoutItem(id, { widget: 'pace' });
+
+const PRESETS = [
+  { id: 'classic', lines: [REFERENCE_ORDER] },
+  { id: 'minimal', lines: [['model', 'ctx_used', 'cost_usd']] },
+  {
+    id: 'budget',
+    lines: [
+      [paced('limit_5h'), 'limit_5h_reset', paced('limit_7d'), 'weekly_pace', 'run_out'],
+      ['cost_usd', 'cost_rate', 'spend_usd', layoutItem('ctx_used', { widget: 'bar' })]
+    ]
+  },
+  {
+    id: 'cache',
+    lines: [[
+      'model', 'current_dir', 'git_worktree', layoutItem('ctx_used', { widget: 'bar' }),
+      layoutItem('cache_timer', { widget: 'gauge' }), 'cache_hit', 'cache_misses', 'cache_cause'
+    ]]
+  },
+  {
+    id: 'focus',
+    lines: [
+      ['model', 'effort', 'current_dir'],
+      [layoutItem('ctx_used', { widget: 'bar', barStyle: 'smooth', cells: 20 }), 'ctx_left_tokens', 'tokens_cache_read']
+    ]
+  },
+  {
+    id: 'dashboard',
+    lines: [
+      ['model', layoutItem('effort', { widget: 'gauge' }), 'project_dir', 'git_worktree', 'pr', 'pr_state'],
+      [layoutItem('ctx_used', { widget: 'bar' }), paced('limit_5h'), paced('limit_7d'), 'cache_timer'],
+      ['cost_usd', 'cost_rate', 'lines_delta', 'duration']
+    ]
+  }
+];
+
+const PRESETS_BY_ID = PRESETS.reduce((acc, p) => { acc[p.id] = p; return acc; }, {});
+
+// The segments and line count a preset stands for, coloured for the palette
+// that is active, so picking a preset does not undo a palette choice.
+function presetLayout(preset, paletteId) {
+  const segments = [];
+  preset.lines.forEach((ids, line) => {
+    for (const entry of ids) {
+      const spec = typeof entry === 'string' ? { id: entry } : entry;
+      const base = CATALOG_BY_ID[spec.id];
+      if (!base) continue;
+      const segment = { ...base, ...spec, line };
+      segment.color = recolor(base.color, 'default', paletteId);
+      segments.push(segment);
+    }
+  });
+  return { segments, lineCount: preset.lines.length };
+}
+
 // ---------- src/render.js ----------
 // Turns a config plus a payload into either terminal output or preview markup.
 // Both renderers share buildLines so the preview cannot drift from the real thing.
@@ -1854,6 +2422,118 @@ function segmentText(segment, value) {
   return pieces.join(' ');
 }
 
+// ---- display forms ----
+//
+// A meter segment can draw its value instead of only printing it. The graph
+// sits between the emoji and label and the value, in the segment's colour; the
+// unfilled part takes the track colour.
+
+const BAR_STYLES = {
+  shapes: { full: '▰', empty: '▱' },
+  blocks: { full: '█', empty: '░' },
+  dots: { full: '●', empty: '○' },
+  braille: { full: '⣿', empty: '⣀' },
+  smooth: { full: '█', empty: ' ', solid: true, partials: ['▏', '▎', '▍', '▌', '▋', '▊', '▉'] },
+  ascii: { full: '=', empty: '-', open: '[', close: ']' }
+};
+const GAUGE_STEPS = ['○', '◔', '◑', '◕', '●'];
+const DEFAULT_CELLS = 8;
+const MAX_CELLS = 40;
+const DEFAULT_TRACK = '#3e4451';
+const DEFAULT_ELAPSED = '#7f848e';
+
+function cellCount(segment) {
+  const n = Math.round(Number(segment.cells) || DEFAULT_CELLS);
+  return Math.max(1, Math.min(MAX_CELLS, n));
+}
+
+// Returns the graph as coloured runs, or null when the segment is plain text
+// or its value cannot be drawn — the segment then falls back to text.
+function widgetRuns(segment, value, hex, payload, now, config) {
+  const kind = segment.widget;
+  if (!kind || kind === 'text') return null;
+  const meter = Number(value.colorValue);
+  if (value.colorValue === null || !Number.isFinite(meter)) return null;
+
+  const ratio = Math.min(1, Math.max(0, meter / 100));
+  const track = safeHex(config.meterTrack) || DEFAULT_TRACK;
+  const cells = cellCount(segment);
+
+  if (kind === 'gauge') {
+    const step = Math.min(GAUGE_STEPS.length - 1, Math.floor(ratio * GAUGE_STEPS.length));
+    return [{ text: GAUGE_STEPS[step], hex }];
+  }
+
+  if (kind === 'pace') {
+    // One row of half blocks drawn as two: the upper half is how much is used,
+    // the lower half (the background) how much of the window has passed.
+    const w = bucketWindow(payload, segment.window, now);
+    if (!w) return null;
+    const passedHex = safeHex(config.meterElapsed) || DEFAULT_ELAPSED;
+    const used = Math.round(ratio * cells);
+    const passed = Math.round(Math.min(1, Math.max(0, w.elapsed / 100)) * cells);
+    const runs = [];
+    for (let i = 0; i < cells; i++) {
+      runs.push({ text: '▀', hex: i < used ? hex : track, bg: i < passed ? passedHex : track });
+    }
+    return runs;
+  }
+
+  if (kind !== 'bar') return null;
+  const style = BAR_STYLES[segment.barStyle] || BAR_STYLES.shapes;
+  const runs = [];
+  if (style.open) runs.push({ text: style.open, hex: track });
+  const filled = ratio * cells;
+  const whole = Math.round(filled);
+  for (let i = 0; i < cells; i++) {
+    let text = style.empty;
+    let on = false;
+    if (style.partials) {
+      const amount = Math.min(1, Math.max(0, filled - i));
+      if (amount >= 1) {
+        text = style.full;
+        on = true;
+      } else if (amount > 0) {
+        const eighth = Math.max(1, Math.min(8, Math.round(amount * 8)));
+        text = eighth === 8 ? style.full : style.partials[eighth - 1];
+        on = true;
+      }
+    } else if (i < whole) {
+      text = style.full;
+      on = true;
+    }
+    // A solid bar's blank cells would be invisible, so the track shows behind it.
+    runs.push({ text, hex: on ? hex : track, bg: style.solid ? track : undefined });
+  }
+  if (style.close) runs.push({ text: style.close, hex: track });
+  return runs;
+}
+
+// Neighbouring runs in the same colours become one, so a bar is a handful of
+// escape sequences rather than one per cell.
+function mergeRuns(runs) {
+  const out = [];
+  for (const run of runs) {
+    const last = out[out.length - 1];
+    if (last && last.hex === run.hex && last.bg === run.bg) last.text += run.text;
+    else out.push({ text: run.text, hex: run.hex, bg: run.bg });
+  }
+  return out;
+}
+
+function segmentRuns(segment, value, hex, payload, now, config) {
+  const graph = widgetRuns(segment, value, hex, payload, now, config);
+  if (!graph) return [{ text: segmentText(segment, value), hex }];
+  const head = [];
+  if (segment.showEmoji !== false && segment.emoji) head.push(segment.emoji);
+  if (segment.showLabel && segment.label) head.push(segment.label + ':');
+  const runs = [];
+  if (head.length) runs.push({ text: head.join(' ') + ' ', hex });
+  for (const run of graph) runs.push(run);
+  runs.push({ text: ' ' + value.display, hex });
+  return mergeRuns(runs);
+}
+
 // Returns one entry per non-empty line, keeping the original line index so the
 // caller can look up that line's separator.
 function buildLines(config, payload, now) {
@@ -1865,11 +2545,14 @@ function buildLines(config, payload, now) {
     const value = getValue(segment, payload, now);
     if (!value) continue;
     const index = Math.min(lineCount - 1, Math.max(0, Number(segment.line) || 0));
+    const hex = safeHex(resolveColor(segment.color, value.colorValue));
+    const runs = segmentRuns(segment, value, hex, payload, now, config);
     lines[index].parts.push({
       segment,
       value,
-      text: segmentText(segment, value),
-      hex: safeHex(resolveColor(segment.color, value.colorValue))
+      text: runs.map(run => run.text).join(''),
+      hex,
+      runs
     });
   }
   return lines.filter(entry => entry.parts.length > 0);
@@ -1881,7 +2564,9 @@ function renderAnsi(config, payload, now) {
     .map(entry => {
       const joiner = ansiWrap(separatorFor(config, entry.line), null, { dim: config.dimSeparator !== false });
       return entry.parts
-        .map(p => ansiWrap(p.text, p.hex, { bold: p.segment.bold, dim: p.segment.dim }))
+        .map(p => p.runs
+          .map(run => ansiWrap(run.text, run.hex, { bold: p.segment.bold, dim: p.segment.dim, bg: run.bg }))
+          .join(''))
         .join(joiner);
     })
     .join('\n');
@@ -1895,12 +2580,23 @@ function renderHtml(config, payload, now) {
         escapeHtml(separatorFor(config, entry.line)).replace(/ /g, '&nbsp;') + '</span>';
       return entry.parts
         .map(p => {
+          // A graph brings several colours, so they move onto inner spans.
+          const graph = p.runs.length > 1;
           const styles = [];
-          if (p.hex) styles.push('color:' + p.hex);
+          if (p.hex && !graph) styles.push('color:' + p.hex);
           if (p.segment.bold) styles.push('font-weight:700');
           if (p.segment.dim) styles.push('opacity:.6');
           const attr = styles.length ? ' style="' + styles.join(';') + '"' : '';
-          return '<span class="sl-seg"' + attr + '>' + escapeHtml(p.text) + '</span>';
+          const inner = graph
+            ? p.runs.map(run => {
+                const own = [];
+                if (safeHex(run.hex)) own.push('color:' + run.hex);
+                if (safeHex(run.bg)) own.push('background:' + run.bg);
+                const text = escapeHtml(run.text);
+                return own.length ? '<span style="' + own.join(';') + '">' + text + '</span>' : text;
+              }).join('')
+            : escapeHtml(p.text);
+          return '<span class="sl-seg"' + attr + '>' + inner + '</span>';
         })
         .join(joiner);
     })
@@ -2009,7 +2705,17 @@ function cheatsheetGeometry(config, payload, measure, opts = {}) {
         x += separatorWidth;
       }
       const width = mono(part.text);
-      parts.push({ text: part.text, x, width, hex: part.hex || THEME.ink, segment: part.segment });
+      // A graph keeps its runs, each placed after the text that precedes it,
+      // so the cheat sheet shows the bar's track and the pace bar's halves.
+      let offset = x;
+      const runs = (part.runs || []).length > 1
+        ? part.runs.map(run => {
+            const placed = { text: run.text, x: offset, width: mono(run.text), hex: run.hex || THEME.ink, bg: run.bg };
+            offset += placed.width;
+            return placed;
+          })
+        : null;
+      parts.push({ text: part.text, x, width, hex: part.hex || THEME.ink, segment: part.segment, runs });
       x += width;
     });
     return { parts, width: x };
@@ -2083,8 +2789,14 @@ function buildCheatsheetSvg(config, payload, measure, opts = {}) {
     const baseline = firstBaseline + index * statusRowHeight;
     out.push('<g font-family="ui-monospace, Cascadia Code, Consolas, monospace" font-size="' + LAYOUT.lineSize + '">');
     for (const part of row.parts) {
-      out.push('<text x="' + round(originX + part.x) + '" y="' + round(baseline) + '" fill="' + part.hex +
-        '" xml:space="preserve">' + escapeXml(part.text) + '</text>');
+      for (const run of part.runs || [part]) {
+        if (run.bg) {
+          out.push('<rect x="' + round(originX + run.x) + '" y="' + round(baseline - LAYOUT.lineSize * 0.86) +
+            '" width="' + round(run.width) + '" height="' + round(LAYOUT.lineSize * 1.12) + '" fill="' + run.bg + '"/>');
+        }
+        out.push('<text x="' + round(originX + run.x) + '" y="' + round(baseline) + '" fill="' + run.hex +
+          '" xml:space="preserve">' + escapeXml(run.text) + '</text>');
+      }
     }
     out.push('</g>');
   });
@@ -2208,9 +2920,24 @@ function fmtCountdown(resetsAtMs, nowMs) {
   return target - now <= 0 ? 'now' : fmtDuration(target - now);
 }
 
+function fmtTimer(seconds, opts) {
+  const f = opts || {};
+  const v = Number(seconds);
+  if (!Number.isFinite(v)) return null;
+  if (v <= 0) return f.coldLabel || 'cold';
+  if (v < 60) return Math.ceil(v) + 's';
+  return fmtDuration(v * 1000);
+}
+
 function fmtCurrency(usd) {
   const v = Number(usd);
   return Number.isFinite(v) ? '$' + v.toFixed(2) : null;
+}
+
+function fmtMoney(usd) {
+  const v = Number(usd);
+  if (!Number.isFinite(v)) return null;
+  return '$' + (Number.isInteger(v) ? String(v) : v.toFixed(2));
 }
 
 function fmtPath(p, opts) {
@@ -2264,6 +2991,46 @@ function worstMeter(payload) {
   return out.length ? Math.max.apply(null, out) : null;
 }
 
+const HOUR_MS = 3600 * 1000;
+const WINDOW_LENGTHS = { five_hour: 5 * HOUR_MS, seven_day: WINDOW_MS };
+const SPEND_PERIODS = { daily: 24 * HOUR_MS, weekly: WINDOW_MS, monthly: 30 * 24 * HOUR_MS };
+const RUN_OUT_MIN_ELAPSED_MS = 10 * 60 * 1000;
+const RUN_OUT_LABELS = { five_hour: '5h', seven_day: '7d', spend_limit: '$' };
+
+function present(v) {
+  if (v === null || v === undefined || v === '') return null;
+  return Number.isFinite(Number(v)) ? Number(v) : null;
+}
+
+function bucketWindow(payload, name) {
+  const limits = payload && payload.rate_limits;
+  const bucket = limits && typeof limits === 'object' ? limits[name] : null;
+  if (!bucket || typeof bucket !== 'object') return null;
+  const resetsAt = parseResetsAt(bucket.resets_at);
+  const used = present(bucket.used_percentage);
+  if (resetsAt === null || used === null) return null;
+  const length = name === 'spend_limit'
+    ? (SPEND_PERIODS[bucket.period] || SPEND_PERIODS.monthly)
+    : WINDOW_LENGTHS[name];
+  if (!length) return null;
+  const elapsedMs = Math.min(length, Math.max(0, length - (resetsAt - NOW)));
+  return { used: used, resetsAt: resetsAt, length: length, elapsedMs: elapsedMs, elapsed: (elapsedMs / length) * 100 };
+}
+
+function runOut(payload) {
+  let best = null;
+  const names = ['five_hour', 'seven_day', 'spend_limit'];
+  for (let i = 0; i < names.length; i++) {
+    const w = bucketWindow(payload, names[i]);
+    if (!w || w.used <= 0 || w.used >= 100 || w.elapsedMs < RUN_OUT_MIN_ELAPSED_MS) continue;
+    const at = NOW + (100 - w.used) * (w.elapsedMs / w.used);
+    if (at >= w.resetsAt) continue;
+    if (!best || at < best.at) best = { name: names[i], at: at };
+  }
+  if (!best) return null;
+  return { value: RUN_OUT_LABELS[best.name] + ' ' + fmtDuration(best.at - NOW), meter: (best.at - NOW) / 60000 };
+}
+
 function derivedValue(fn, payload) {
   if (fn === 'evenBurn') {
     const w = weeklyWindow(payload);
@@ -2293,6 +3060,56 @@ function derivedValue(fn, payload) {
     const pct = Number(payload && payload.context_window && payload.context_window.remaining_percentage);
     if (!Number.isFinite(size) || !Number.isFinite(pct)) return null;
     return (size * pct) / 100;
+  }
+  if (fn === 'evenBurn5h') {
+    const w = bucketWindow(payload, 'five_hour');
+    return w ? w.used - w.elapsed : null;
+  }
+  if (fn === 'runOut') return runOut(payload);
+  if (fn === 'costRate') {
+    const cost = payload && payload.cost;
+    const usd = present(cost && cost.total_cost_usd);
+    const ms = present(cost && cost.total_duration_ms);
+    if (usd === null || ms === null || ms < 60000) return null;
+    return usd / (ms / HOUR_MS);
+  }
+  if (fn === 'spendUsd') {
+    const s = payload && payload.rate_limits && payload.rate_limits.spend_limit;
+    if (!s || typeof s !== 'object') return null;
+    const used = present(s.used_usd);
+    if (used === null) return null;
+    const limit = present(s.limit_usd);
+    return {
+      value: fmtMoney(used) + (limit === null ? '' : '/' + fmtMoney(limit)),
+      meter: present(s.used_percentage)
+    };
+  }
+  if (fn === 'cacheTimer') {
+    const pc = payload && payload.prompt_cache;
+    if (!pc || typeof pc !== 'object' || pc.caching_observed !== true) return null;
+    const ttl = pc.ttl === '1h' ? 3600 : 300;
+    const expires = parseResetsAt(pc.expires_at);
+    const left = pc.warm === true && expires !== null ? Math.max(0, (expires - NOW) / 1000) : 0;
+    return { value: left, meter: Math.min(100, (left / ttl) * 100) };
+  }
+  if (fn === 'cacheHit') {
+    const pc = payload && payload.prompt_cache;
+    if (!pc || typeof pc !== 'object') return null;
+    const ratio = present(pc.hit_ratio);
+    if (ratio === null || !(Number(pc.requests) > 1)) return null;
+    return ratio * 100;
+  }
+  if (fn === 'cacheCause') {
+    const cause = payload && payload.prompt_cache && payload.prompt_cache.last_miss_cause;
+    const first = cause && Array.isArray(cause.causes) ? cause.causes[0] : null;
+    return typeof first === 'string' && first ? first.replace(/_/g, ' ') : null;
+  }
+  if (fn === 'prRef') {
+    const pr = payload && payload.pr;
+    if (!pr || typeof pr !== 'object') return null;
+    const n = present(pr.number);
+    if (n === null) return null;
+    return (pr.kind === 'mr' ? '!' : '#') + n;
   }
   return null;
 }
@@ -2329,6 +3146,14 @@ function applyFormat(raw, format) {
     out = fmtCountdown(parseResetsAt(raw), NOW);
   } else if (type === 'currency') {
     out = fmtCurrency(raw);
+  } else if (type === 'timer') {
+    out = fmtTimer(raw, f);
+  } else if (type === 'repo') {
+    if (typeof raw === 'string') out = raw;
+    else if (raw && typeof raw === 'object') {
+      const name = raw.name ? String(raw.name) : '';
+      out = f.mode === 'name' ? name : [raw.owner ? String(raw.owner) : '', name].filter(Boolean).join('/');
+    }
   } else if (type === 'bool') {
     out = fmtBool(raw, f);
   } else if (type === 'count') {
@@ -2337,7 +3162,8 @@ function applyFormat(raw, format) {
   } else if (type === 'arrow') {
     const v = Number(raw);
     if (Number.isFinite(v)) {
-      const arrow = v < -0.5 ? '▼' : v > 0.5 ? '▲' : '▬';
+      const glyphs = f.glyphs === 'pace' ? ['⇣', '⇡', '±'] : ['▼', '▲', '▬'];
+      const arrow = v < -0.5 ? glyphs[0] : v > 0.5 ? glyphs[1] : glyphs[2];
       out = arrow + Math.abs(v).toFixed(f.decimals || 0);
     }
   } else if (type === 'emojiScale') {
@@ -2347,7 +3173,7 @@ function applyFormat(raw, format) {
       out = stops[0][1];
       for (let i = 0; i < stops.length; i++) if (v >= stops[i][0]) out = stops[i][1];
     }
-  } else {
+  } else if (!(raw && typeof raw === 'object')) {
     let s = raw === null || raw === undefined ? null : String(raw);
     if (s !== null && f.slice) s = s.slice(0, f.slice);
     out = s === null ? null : fmtText(s, { max: f.max });
@@ -2362,10 +3188,16 @@ function applyFormat(raw, format) {
 function getValue(segment, payload) {
   if (!segment || !segment.source) return null;
   let raw = null;
+  let meter = null;
   try {
     if (segment.source.kind === 'literal') raw = segment.source.value;
-    else if (segment.source.kind === 'derived') raw = derivedValue(segment.source.fn, payload);
-    else raw = getPath(payload, segment.source.path);
+    else if (segment.source.kind === 'derived') {
+      raw = derivedValue(segment.source.fn, payload);
+      if (raw && typeof raw === 'object' && 'value' in raw) {
+        meter = raw.meter;
+        raw = raw.value;
+      }
+    } else raw = getPath(payload, segment.source.path);
   } catch (e) {
     return null;
   }
@@ -2375,7 +3207,7 @@ function getValue(segment, payload) {
   const display = applyFormat(raw, segment.format);
   if (display === null) return null;
 
-  let colorValue = Number(raw);
+  let colorValue = meter === null || meter === undefined ? Number(raw) : Number(meter);
   if (!Number.isFinite(colorValue)) {
     const scale = segment.scaleMap;
     colorValue = scale && scale[String(raw)] !== undefined ? scale[String(raw)] : null;
@@ -2431,6 +3263,8 @@ function ansiWrap(text, hex, opts) {
   if (o.dim) codes.push('2');
   const colour = hexToAnsi(hex);
   if (colour) codes.push(colour);
+  const background = hexToRgb(o.bg);
+  if (background) codes.push('48;2;' + background.join(';'));
   if (!codes.length) return text;
   return ESC + '[' + codes.join(';') + 'm' + text + ESC + '[0m';
 }
@@ -2445,6 +3279,97 @@ function segmentText(segment, value) {
   if (segment.showLabel && segment.label) pieces.push(segment.label + ':');
   pieces.push(value.display);
   return pieces.join(' ');
+}
+
+const BAR_STYLES = {
+  shapes: { full: '▰', empty: '▱' },
+  blocks: { full: '█', empty: '░' },
+  dots: { full: '●', empty: '○' },
+  braille: { full: '⣿', empty: '⣀' },
+  smooth: { full: '█', empty: ' ', solid: true, partials: ['▏', '▎', '▍', '▌', '▋', '▊', '▉'] },
+  ascii: { full: '=', empty: '-', open: '[', close: ']' }
+};
+const GAUGE_STEPS = ['○', '◔', '◑', '◕', '●'];
+
+function widgetRuns(segment, value, hex, payload) {
+  const kind = segment.widget;
+  if (!kind || kind === 'text') return null;
+  const meter = Number(value.colorValue);
+  if (value.colorValue === null || !Number.isFinite(meter)) return null;
+
+  const ratio = Math.min(1, Math.max(0, meter / 100));
+  const track = safeHex(CFG.meterTrack) || '#3e4451';
+  const cells = Math.max(1, Math.min(40, Math.round(Number(segment.cells) || 8)));
+
+  if (kind === 'gauge') {
+    const step = Math.min(GAUGE_STEPS.length - 1, Math.floor(ratio * GAUGE_STEPS.length));
+    return [{ text: GAUGE_STEPS[step], hex: hex }];
+  }
+
+  if (kind === 'pace') {
+    const w = bucketWindow(payload, segment.window);
+    if (!w) return null;
+    const passedHex = safeHex(CFG.meterElapsed) || '#7f848e';
+    const used = Math.round(ratio * cells);
+    const passed = Math.round(Math.min(1, Math.max(0, w.elapsed / 100)) * cells);
+    const pace = [];
+    for (let i = 0; i < cells; i++) {
+      pace.push({ text: '▀', hex: i < used ? hex : track, bg: i < passed ? passedHex : track });
+    }
+    return pace;
+  }
+
+  if (kind !== 'bar') return null;
+  const style = BAR_STYLES[segment.barStyle] || BAR_STYLES.shapes;
+  const runs = [];
+  if (style.open) runs.push({ text: style.open, hex: track });
+  const filled = ratio * cells;
+  const whole = Math.round(filled);
+  for (let i = 0; i < cells; i++) {
+    let text = style.empty;
+    let on = false;
+    if (style.partials) {
+      const amount = Math.min(1, Math.max(0, filled - i));
+      if (amount >= 1) {
+        text = style.full;
+        on = true;
+      } else if (amount > 0) {
+        const eighth = Math.max(1, Math.min(8, Math.round(amount * 8)));
+        text = eighth === 8 ? style.full : style.partials[eighth - 1];
+        on = true;
+      }
+    } else if (i < whole) {
+      text = style.full;
+      on = true;
+    }
+    runs.push({ text: text, hex: on ? hex : track, bg: style.solid ? track : undefined });
+  }
+  if (style.close) runs.push({ text: style.close, hex: track });
+  return runs;
+}
+
+function mergeRuns(runs) {
+  const out = [];
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i];
+    const last = out[out.length - 1];
+    if (last && last.hex === run.hex && last.bg === run.bg) last.text += run.text;
+    else out.push({ text: run.text, hex: run.hex, bg: run.bg });
+  }
+  return out;
+}
+
+function segmentRuns(segment, value, hex, payload) {
+  const graph = widgetRuns(segment, value, hex, payload);
+  if (!graph) return [{ text: segmentText(segment, value), hex: hex }];
+  const head = [];
+  if (segment.showEmoji !== false && segment.emoji) head.push(segment.emoji);
+  if (segment.showLabel && segment.label) head.push(segment.label + ':');
+  const runs = [];
+  if (head.length) runs.push({ text: head.join(' ') + ' ', hex: hex });
+  for (let i = 0; i < graph.length; i++) runs.push(graph[i]);
+  runs.push({ text: ' ' + value.display, hex: hex });
+  return mergeRuns(runs);
 }
 
 function separatorFor(index) {
@@ -2464,11 +3389,8 @@ function render(payload) {
     const value = getValue(segment, payload);
     if (!value) continue;
     const index = Math.min(lineCount - 1, Math.max(0, Number(segment.line) || 0));
-    lines[index].parts.push({
-      segment: segment,
-      text: segmentText(segment, value),
-      hex: safeHex(resolveColor(segment.color, value.colorValue))
-    });
+    const hex = safeHex(resolveColor(segment.color, value.colorValue));
+    lines[index].parts.push({ segment: segment, runs: segmentRuns(segment, value, hex, payload) });
   }
 
   return lines
@@ -2476,7 +3398,9 @@ function render(payload) {
     .map(entry => {
       const joiner = ansiWrap(separatorFor(entry.line), null, { dim: CFG.dimSeparator !== false });
       return entry.parts
-        .map(p => ansiWrap(p.text, p.hex, { bold: p.segment.bold, dim: p.segment.dim }))
+        .map(p => p.runs
+          .map(run => ansiWrap(run.text, run.hex, { bold: p.segment.bold, dim: p.segment.dim, bg: run.bg }))
+          .join(''))
         .join(joiner);
     })
     .join('\n');
@@ -2486,6 +3410,55 @@ function fallback(payload) {
   const model = getPath(payload, 'model.display_name');
   const dir = fmtPath(getPath(payload, 'workspace.current_dir') || getPath(payload, 'cwd'), { mode: 'basename' });
   return [model, dir].filter(Boolean).join(' | ');
+}
+
+// Claude Code hands rate_limits to the status line only, and only while a
+// session runs. With CFG.usageLog set to a path, every render that carries them
+// appends one JSON line there, so a dashboard can read the limits later.
+const USAGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
+
+function usageLogFile(p) {
+  // A leading ~ means the home directory on every platform, not only in a shell.
+  return require('node:path').resolve(require('node:os').homedir(), String(p).replace(/^~(?=$|[\\/])/, '.'));
+}
+
+function logUsage(payload) {
+  if (typeof CFG.usageLog !== 'string' || !CFG.usageLog) return;
+  const limits = payload && payload.rate_limits;
+  if (!limits || typeof limits !== 'object') return;
+  if (!limits.five_hour && !limits.seven_day && !limits.spend_limit) return;
+
+  // The line format of the original usage-display hook, field for field: a
+  // missing field is left out rather than written as null, which a reader
+  // could take for zero.
+  const pick = b => (b && typeof b === 'object' ? { p: b.used_percentage, r: b.resets_at } : null);
+  const entry = {
+    ts: NOW,
+    five: pick(limits.five_hour),
+    seven: pick(limits.seven_day),
+    model: payload.model && payload.model.display_name,
+    ctx: payload.context_window && payload.context_window.used_percentage,
+    repo: (payload.workspace && payload.workspace.repo) || null,
+    v: payload.version
+  };
+  if (limits.spend_limit) entry.spend = pick(limits.spend_limit);
+
+  const fs = require('node:fs');
+  const file = usageLogFile(CFG.usageLog);
+  try {
+    if (fs.statSync(file).size > USAGE_LOG_MAX_BYTES) {
+      fs.renameSync(file, /\.jsonl$/.test(file) ? file.replace(/\.jsonl$/, '.1.jsonl') : file + '.1');
+    }
+  } catch (e) {
+    // No file yet: the append below creates it.
+  }
+  const line = JSON.stringify(entry) + '\n';
+  try {
+    fs.appendFileSync(file, line);
+  } catch (e) {
+    fs.mkdirSync(require('node:path').dirname(file), { recursive: true });
+    fs.appendFileSync(file, line);
+  }
 }
 
 let raw = '';
@@ -2505,6 +3478,8 @@ process.stdin.on('end', () => {
     try { out = fallback(payload); } catch (e2) { out = ''; }
   }
   process.stdout.write(out + '\n');
+  // After the line is out, so a slow or failing disk never delays or blanks it.
+  try { logUsage(payload); } catch (e) {}
 });
 `;
 
@@ -2515,11 +3490,23 @@ process.stdin.on('end', () => {
 
 const SEGMENT_KEYS = [
   'id', 'label', 'emoji', 'source', 'format', 'showLabel', 'showEmoji',
-  'line', 'color', 'hideValues', 'scaleMap', 'bold', 'dim', 'group'
+  'line', 'color', 'hideValues', 'scaleMap', 'bold', 'dim', 'group',
+  'widget', 'barStyle', 'cells', 'window'
 ];
+
+const HEX = /^#[0-9a-f]{6}$/i;
 
 const DEFAULT_INSTALL_PATH = 'C:/Users/<user>/.claude/statusline.js';
 const MAX_LINES = 3;
+const DEFAULT_USAGE_LOG = '~/.claude/usage-log.jsonl';
+
+// false, or the file the script appends the rate limits to. true stands for
+// the default file, so a hand-written config can just switch it on.
+function normaliseUsageLog(value) {
+  if (value === true) return DEFAULT_USAGE_LOG;
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  return false;
+}
 
 function normaliseConfig(config) {
   const c = config || {};
@@ -2536,6 +3523,10 @@ function normaliseConfig(config) {
     separators,
     dimSeparator: c.dimSeparator !== false,
     lineCount: Math.max(1, Math.min(MAX_LINES, Number(c.lineCount) || 1)),
+    // The unfilled part of a bar, and the time-passed half of a pace bar.
+    meterTrack: HEX.test(String(c.meterTrack)) ? c.meterTrack : DEFAULT_TRACK,
+    meterElapsed: HEX.test(String(c.meterElapsed)) ? c.meterElapsed : DEFAULT_ELAPSED,
+    usageLog: normaliseUsageLog(c.usageLog),
     segments: (c.segments || []).map(segment => {
       const out = {};
       for (const key of SEGMENT_KEYS) {
@@ -2584,7 +3575,7 @@ function parseConfigJson(text) {
     if (!segment.source && !base.source) {
       throw new Error(tt('err.noSource', { id: segment.id || index }));
     }
-    return { ...base, ...segment };
+    return upgradeSegment({ ...base, ...segment });
   });
 
   return { ...normaliseConfig({ ...parsed, segments }), segments };
@@ -2665,13 +3656,31 @@ const PROMPT_TEXT = {
     derived: fn => 'abgeleitet über `' + fn + '`',
     field: path => 'Feld `' + path + '`',
     rulesHead: '## Regeln',
+    form: 'Form',
+    forms: {
+      bar: (style, cells) => 'Balken `' + style + '` mit ' + cells + ' Zellen vor dem Wert',
+      gauge: () => 'Füllstands-Glyphe ○◔◑◕● vor dem Wert',
+      pace: (style, cells, window) => 'Tempo-Balken über `rate_limits.' + window + '`, ' + cells +
+        ' Zellen `▀`: Vordergrund = verbraucht, Hintergrund = verstrichene Zeit des Fensters'
+    },
     rules: [
       '- Fehlt ein Feld im Payload, entfällt das Segment stillschweigend — niemals `null` oder leere Slots drucken.',
       '- Segmente mit fester Quelle (`fester Text`) werden immer gedruckt, sie dienen als Blocktrenner.',
       '- `resets_at` kann Epoch-Sekunden, Millisekunden oder ISO-String sein; alle drei abfangen.',
-      '- Es gibt nur die Buckets `rate_limits.five_hour` und `rate_limits.seven_day`.',
-      '- Farben als Truecolor (`ESC[38;2;r;g;bm`), am Ende jedes Segments zurücksetzen.',
+      '- Rate-Limit-Buckets: `rate_limits.five_hour`, `rate_limits.seven_day` und hinter einem Gateway `rate_limits.spend_limit`.',
+      '- `workspace.repo` ist ein Objekt `{ host, owner, name }`, kein String.',
+      '- `prompt_cache` nur auswerten, wenn `caching_observed` true ist; kalt heißt `warm` false.',
+      '- Farben als Truecolor (`ESC[38;2;r;g;bm`), am Ende jedes Segments zurücksetzen. Balken: ungefüllte Zellen in ' +
+        'der Spurfarbe; beim Tempo-Balken zusätzlich Hintergrund `ESC[48;2;r;g;bm`.',
       '- Das ganze Rendering in try/catch; im Fehlerfall nur Modell und Verzeichnis ausgeben.'
+    ],
+    usageHead: '## Limit-Log',
+    usage: path => [
+      'Nach der Ausgabe pro Aufruf eine JSON-Zeile an `' + path + '` anhängen — nur wenn `rate_limits` da ist,',
+      '`~` steht auch unter Windows für das Home-Verzeichnis. Format:',
+      '`{ ts, five: { p, r }, seven: { p, r }, model, ctx, repo, v }` mit `p` = `used_percentage`, `r` = `resets_at`;',
+      'hinter einem Gateway zusätzlich `spend: { p, r }`. Ab 5 MB die Datei nach `*.1.jsonl` umbenennen.',
+      'Erst die Zeile ausgeben, dann schreiben, alles in try/catch — ein Schreibfehler darf die Statusline nie leeren.'
     ],
     configHead: '## Fertige Konfiguration',
     configIntro: 'Falls du sie direkt übernehmen willst — das ist exakt die Config, die mein Builder erzeugt hat:'
@@ -2704,13 +3713,31 @@ const PROMPT_TEXT = {
     derived: fn => 'derived via `' + fn + '`',
     field: path => 'field `' + path + '`',
     rulesHead: '## Rules',
+    form: 'Form',
+    forms: {
+      bar: (style, cells) => '`' + style + '` bar of ' + cells + ' cells before the value',
+      gauge: () => 'fill glyph ○◔◑◕● before the value',
+      pace: (style, cells, window) => 'pace bar over `rate_limits.' + window + '`, ' + cells +
+        ' cells of `▀`: foreground = used, background = time passed in the window'
+    },
     rules: [
       '- If a field is missing from the payload, drop the segment silently — never print `null` or an empty slot.',
       '- Segments with a fixed source (`fixed text`) are always printed; they act as block dividers.',
       '- `resets_at` may be epoch seconds, milliseconds or an ISO string; handle all three.',
-      '- There are only the buckets `rate_limits.five_hour` and `rate_limits.seven_day`.',
-      '- Colours as truecolor (`ESC[38;2;r;g;bm`), reset after every segment.',
+      '- Rate-limit buckets: `rate_limits.five_hour`, `rate_limits.seven_day` and, behind a gateway, `rate_limits.spend_limit`.',
+      '- `workspace.repo` is an object `{ host, owner, name }`, not a string.',
+      '- Read `prompt_cache` only when `caching_observed` is true; cold means `warm` is false.',
+      '- Colours as truecolor (`ESC[38;2;r;g;bm`), reset after every segment. Bars: unfilled cells in the ' +
+        'track colour; the pace bar also sets a background, `ESC[48;2;r;g;bm`.',
       '- Wrap the whole render in try/catch; on failure print only the model and the directory.'
+    ],
+    usageHead: '## Limit log',
+    usage: path => [
+      'After printing, append one JSON line per call to `' + path + '` — only when `rate_limits` is present;',
+      '`~` means the home directory on Windows too. Format:',
+      '`{ ts, five: { p, r }, seven: { p, r }, model, ctx, repo, v }` with `p` = `used_percentage`, `r` = `resets_at`;',
+      'behind a gateway also `spend: { p, r }`. Past 5 MB, rename the file to `*.1.jsonl`.',
+      'Print the line first, then write, all inside try/catch — a write error must never blank the status line.'
     ],
     configHead: '## Finished configuration',
     configIntro: 'If you want to take it over directly — this is exactly the config my builder produced:'
@@ -2732,7 +3759,7 @@ function describeColor(color, L) {
 function describeFormat(format) {
   const f = format || {};
   const bits = [f.type || 'text'];
-  for (const key of ['decimals', 'mode', 'max', 'slice', 'prefix', 'suffix', 'onLabel', 'abbrev']) {
+  for (const key of ['decimals', 'mode', 'max', 'slice', 'prefix', 'suffix', 'onLabel', 'abbrev', 'glyphs']) {
     if (f[key] !== undefined) bits.push(key + '=' + f[key]);
   }
   return bits.join(' ');
@@ -2763,6 +3790,9 @@ function generatePrompt(config, opts = {}) {
         L.format + ': ' + describeFormat(s.format),
         L.colour + ': ' + describeColor(s.color, L)
       ];
+      if (s.widget && s.widget !== 'text' && L.forms[s.widget]) {
+        parts.push(L.form + ': ' + L.forms[s.widget](s.barStyle || 'shapes', cellCount(s), s.window));
+      }
       if (s.showEmoji !== false && s.emoji) parts.push(L.emoji + ': ' + s.emoji);
       if (s.showLabel && s.label) parts.push(L.label + ': ' + s.label);
       lines.push('   - ' + parts.join(' · '));
@@ -2777,7 +3807,7 @@ function generatePrompt(config, opts = {}) {
     ...L.goal(installPath),
     '',
     '```json',
-    '"statusLine": { "type": "command", "command": "node ' + installPath + '" }',
+    generateSettingsSnippet(installPath, null, cfg),
     '```',
     '',
     L.layoutHead,
@@ -2790,6 +3820,7 @@ function generatePrompt(config, opts = {}) {
     '',
     ...L.rules,
     '',
+    ...(cfg.usageLog ? [L.usageHead, '', ...L.usage(cfg.usageLog), ''] : []),
     L.configHead,
     '',
     L.configIntro,
@@ -2844,14 +3875,85 @@ function verifyCommand(os, installPath) {
   return 'head -1 ' + posixTarget(path);
 }
 
-function generateSettingsSnippet(installPath, os) {
+// Values that move with the clock rather than with the conversation. Claude
+// Code redraws the line on events only, so while it sits idle these freeze
+// unless refreshInterval asks for a redraw on a timer.
+const CLOCK_FORMATS = ['countdown', 'timer'];
+const CLOCK_DERIVED = ['evenBurn', 'evenBurn5h', 'pace', 'todayLeft', 'runOut', 'cacheTimer'];
+const REFRESH_SECONDS = 10;
+
+function tracksClock(segment) {
+  if (!segment) return false;
+  if (segment.widget === 'pace') return true;
+  if (CLOCK_FORMATS.indexOf((segment.format || {}).type) !== -1) return true;
+  return Boolean(segment.source && segment.source.kind === 'derived' &&
+    CLOCK_DERIVED.indexOf(segment.source.fn) !== -1);
+}
+
+function generateSettingsSnippet(installPath, os, config) {
   const path = installPath || INSTALL_PATHS[os] || DEFAULT_INSTALL_PATH;
   const shown = os === 'macos' || os === 'linux' ? toPosixPath(path) : path;
-  return JSON.stringify(
-    { statusLine: { type: 'command', command: 'node ' + shellQuote(shown) } },
-    null,
-    2
-  );
+  const segments = (config && config.segments) || [];
+  const statusLine = { type: 'command', command: 'node ' + shellQuote(shown) };
+  if (segments.some(tracksClock)) statusLine.refreshInterval = REFRESH_SECONDS;
+  // The line shows the vim mode itself, so the built-in indicator would repeat it.
+  if (segments.some(s => s && s.id === 'vim_mode')) statusLine.hideVimModeIndicator = true;
+  return JSON.stringify({ statusLine }, null, 2);
+}
+
+// ---------- src/host.js ----------
+// The builder runs as a plain web page, or inside an editor that hosts it in a
+// webview (vibe-code). A host announces itself by setting STATUSLINE_HOST
+// before the bundle runs, and takes messages through acquireVsCodeApi(). With
+// both in place the builder keeps its state with the host and installs through
+// it; without them nothing here changes the page.
+
+
+const HOST_OSES = ['windows', 'macos', 'linux'];
+// The settings keys the builder decides on. The host builds the command itself.
+const HOST_EXTRAS = ['refreshInterval', 'hideVimModeIndicator', 'padding'];
+
+let hostApi = null;
+
+function hostInfo() {
+  const raw = globalThis.STATUSLINE_HOST;
+  if (!raw || typeof raw !== 'object' || typeof globalThis.acquireVsCodeApi !== 'function') return null;
+  const installed = raw.installed && typeof raw.installed === 'object' && typeof raw.installed.script === 'string'
+    ? { script: raw.installed.script, mtime: Number(raw.installed.mtime) || 0 }
+    : null;
+  return {
+    name: typeof raw.name === 'string' && raw.name ? raw.name : 'host',
+    os: HOST_OSES.indexOf(raw.os) !== -1 ? raw.os : 'windows',
+    installPath: typeof raw.installPath === 'string' ? raw.installPath : '',
+    state: raw.state && typeof raw.state === 'object' ? raw.state : null,
+    stateAt: Number(raw.stateAt) || 0,
+    installed
+  };
+}
+
+// VS Code hands out its API once per page; a second call throws.
+function postToHost(message) {
+  if (!hostInfo()) return false;
+  if (!hostApi) hostApi = globalThis.acquireVsCodeApi();
+  hostApi.postMessage(message);
+  return true;
+}
+
+function onHostMessage(fn) {
+  if (!hostInfo() || typeof globalThis.addEventListener !== 'function') return;
+  globalThis.addEventListener('message', event => {
+    const data = event && event.data;
+    if (data && typeof data === 'object' && typeof data.type === 'string') fn(data);
+  });
+}
+
+function installMessage(config, os, installPath) {
+  const { statusLine } = JSON.parse(generateSettingsSnippet(installPath, os, config));
+  const extras = {};
+  for (const key of HOST_EXTRAS) {
+    if (key in statusLine) extras[key] = statusLine[key];
+  }
+  return { type: 'install', script: generateScript(config), statusLine: extras };
 }
 
 // ---------- src/state.js ----------
@@ -2882,9 +3984,15 @@ function defaultState() {
     separators: Array.from({ length: MAX_LINES }, () => DEFAULT_SEPARATOR),
     dimSeparator: true,
     lineCount: 1,
+    palette: 'default',
+    meterTrack: DEFAULT_TRACK,
+    meterElapsed: DEFAULT_ELAPSED,
     sort: 'manual',
     preview: { ctx: 10, fiveHour: 1, sevenDay: 32 },
     installPath: INSTALL_PATHS[os] || DEFAULT_INSTALL_PATH,
+    // The path is kept while the log is off, so switching it back on restores it.
+    usageLog: false,
+    usageLogPath: DEFAULT_USAGE_LOG,
     tab: 'script',
     loadDraft: ''
   };
@@ -2897,7 +4005,7 @@ function rehydrate(segments) {
   if (!Array.isArray(segments)) return defaultState().segments;
   return segments
     .filter(s => s && (isBlock(s) || CATALOG_BY_ID[s.id]))
-    .map(s => (isBlock(s) ? { ...s } : { ...CATALOG_BY_ID[s.id], ...s }));
+    .map(s => (isBlock(s) ? { ...s } : upgradeSegment({ ...CATALOG_BY_ID[s.id], ...s })));
 }
 
 function normaliseSeparators(stored, fallback) {
@@ -2906,10 +4014,43 @@ function normaliseSeparators(stored, fallback) {
     (typeof given[i] === 'string' ? given[i] : fallback));
 }
 
+// The layout fields a loaded config replaces; everything else (language, tab,
+// install target) stays as the user left it.
+function configToState(config, current) {
+  return {
+    segments: config.segments,
+    separator: config.separator,
+    separators: config.separators,
+    dimSeparator: config.dimSeparator,
+    lineCount: config.lineCount,
+    meterTrack: config.meterTrack,
+    meterElapsed: config.meterElapsed,
+    usageLog: Boolean(config.usageLog),
+    usageLogPath: config.usageLog || (current && current.usageLogPath) || DEFAULT_USAGE_LOG,
+    sort: 'manual'
+  };
+}
+
+// A host keeps the state for us. If the script it found installed is newer
+// than that state and came from this builder, the installed line wins: it was
+// changed elsewhere since, and it is what Claude Code shows right now.
+function hostStored(host) {
+  let stored = host.state ? { ...host.state } : null;
+  if (host.installed && host.installed.mtime > host.stateAt) {
+    try {
+      stored = { ...(stored || {}), ...configToState(parseAnyConfig(host.installed.script), stored) };
+    } catch {
+      // Not a script this builder wrote: nothing to read back.
+    }
+  }
+  return { ...(stored || {}), os: host.os, installPath: host.installPath || INSTALL_PATHS[host.os] };
+}
+
 function load() {
   const base = defaultState();
   try {
-    const stored = JSON.parse(localStorage.getItem(KEY) || 'null');
+    const host = hostInfo();
+    const stored = host ? hostStored(host) : JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!stored) return base;
     if (LANGS.indexOf(stored.lang) === -1) stored.lang = base.lang;
     const separator = typeof stored.separator === 'string' ? stored.separator : base.separator;
@@ -2948,6 +4089,10 @@ function subscribe(fn) {
 
 function commit() {
   const current = getState();
+  if (postToHost({ type: 'state', state: current })) {
+    listeners.forEach(fn => fn(current));
+    return;
+  }
   try {
     localStorage.setItem(KEY, JSON.stringify(current));
   } catch {
@@ -2973,7 +4118,10 @@ function toConfig() {
     separator: s.separator,
     separators: s.separators,
     dimSeparator: s.dimSeparator,
-    lineCount: s.lineCount
+    lineCount: s.lineCount,
+    meterTrack: s.meterTrack,
+    meterElapsed: s.meterElapsed,
+    usageLog: s.usageLog ? (s.usageLogPath || DEFAULT_USAGE_LOG) : false
   };
 }
 
@@ -3058,6 +4206,10 @@ function previewPayload() {
   // "now". Anchor them to the current clock so the preview stays meaningful.
   base.rate_limits.five_hour.resets_at = Math.round((now + 4.9 * HOUR) / 1000);
   base.rate_limits.seven_day.resets_at = Math.round((now + 4.2 * 24 * HOUR) / 1000);
+  if (base.rate_limits.spend_limit) {
+    base.rate_limits.spend_limit.resets_at = Math.round((now + 12 * 24 * HOUR) / 1000);
+  }
+  if (base.prompt_cache) base.prompt_cache.expires_at = Math.round((now + 0.6 * HOUR) / 1000);
   return base;
 }
 
@@ -3099,7 +4251,21 @@ function inIframe() {
   }
 }
 
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
 function downloadBlob(blob, filename) {
+  // A webview cannot download; the host asks where to save instead.
+  if (hostInfo()) {
+    blobToBase64(blob).then(base64 => postToHost({ type: 'save', name: filename, base64 }));
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -3122,12 +4288,14 @@ async function copyText(text, button, node) {
   if (!button.dataset.label) button.dataset.label = button.textContent;
   const original = button.dataset.label;
 
-  let ok = false;
-  try {
-    await navigator.clipboard.writeText(text);
-    ok = true;
-  } catch {
-    ok = false;
+  let ok = postToHost({ type: 'copy', text });
+  if (!ok) {
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      ok = false;
+    }
   }
   if (!ok && node) {
     // Clipboard API needs a permission the artifact sandbox may withhold.
@@ -3146,14 +4314,7 @@ async function copyText(text, button, node) {
 
 function importConfig(text) {
   const config = parseAnyConfig(text);
-  patch({
-    segments: config.segments,
-    separator: config.separator,
-    separators: config.separators,
-    dimSeparator: config.dimSeparator,
-    lineCount: config.lineCount,
-    sort: 'manual'
-  });
+  patch(configToState(config, getState()));
   return config;
 }
 
@@ -3169,7 +4330,7 @@ function mountExport(dom, rebuild) {
 
   dom.download.addEventListener('click', () => {
     download(getState().tab, dom.out.value);
-    if (inIframe()) {
+    if (!hostInfo() && inIframe()) {
       // Nothing in the page can lift a sandbox download block, so fall straight
       // through to the path that always works: select the text for copying.
       try {
@@ -3260,6 +4421,41 @@ function mountExport(dom, rebuild) {
   });
 
   dom.installPath.addEventListener('input', () => patch({ installPath: dom.installPath.value }));
+
+  mountHostInstall(dom);
+
+  if (dom.usageLog) {
+    dom.usageLog.addEventListener('change', () => patch({ usageLog: dom.usageLog.checked }));
+    dom.usageLogPath.addEventListener('input', () => patch({ usageLogPath: dom.usageLogPath.value }));
+  }
+}
+
+// Inside a host the four manual steps become one button: the host writes the
+// script and the settings entry itself, to the path it chose.
+function mountHostInstall(dom) {
+  const host = hostInfo();
+  if (dom.hostInstall) dom.hostInstall.hidden = !host;
+  if (dom.manualInstall) dom.manualInstall.hidden = Boolean(host);
+  if (dom.osSwitch) dom.osSwitch.hidden = Boolean(host);
+  if (dom.installPathField) dom.installPathField.hidden = Boolean(host);
+  if (!host || !dom.hostInstallBtn) return;
+
+  dom.hostTarget.textContent = getState().installPath;
+  dom.hostInstallBtn.addEventListener('click', () => {
+    const { os, installPath } = getState();
+    dom.hostInstallStatus.textContent = tt('host.installing');
+    postToHost(installMessage(toConfig(), os, installPath));
+  });
+  onHostMessage(message => {
+    if (message.type !== 'installed') return;
+    if (!message.ok) {
+      dom.hostInstallStatus.textContent = tt('host.failed', { message: String(message.error || '?') });
+      return;
+    }
+    const backups = Array.isArray(message.backups) ? message.backups : [];
+    dom.hostInstallStatus.textContent = tt('host.installed', { path: String(message.scriptPath || '') }) +
+      (backups.length ? tt('host.backup', { files: backups.join(', ') }) : '');
+  });
 }
 
 function renderExport(dom) {
@@ -3308,7 +4504,13 @@ function renderExport(dom) {
   });
 
   if (document.activeElement !== dom.installPath) dom.installPath.value = installPath;
-  dom.snippet.value = generateSettingsSnippet(installPath, os);
+  if (dom.usageLog) {
+    const { usageLog, usageLogPath } = getState();
+    dom.usageLog.checked = Boolean(usageLog);
+    dom.usageLogField.hidden = !usageLog;
+    if (document.activeElement !== dom.usageLogPath) dom.usageLogPath.value = usageLogPath;
+  }
+  dom.snippet.value = generateSettingsSnippet(installPath, os, toConfig());
   if (dom.installCommand) dom.installCommand.value = writeToFileCommand(os, installPath);
   if (dom.verifyCommand) dom.verifyCommand.value = verifyCommand(os, installPath);
   if (dom.shellName) dom.shellName.textContent = SHELL_NAMES[os] || 'Terminal';
@@ -3357,9 +4559,15 @@ const FORMAT_CHOICES = {
     { key: 'fmt.always', patch: { hideWhenFalse: false, offLabel: 'off' } }
   ],
   arrow: [
-    { key: 'fmt.arrowInt', patch: { decimals: 0 } },
-    { key: 'fmt.arrowDecimal', patch: { decimals: 1 } }
+    { key: 'fmt.arrowInt', patch: { decimals: 0, glyphs: '' } },
+    { key: 'fmt.arrowDecimal', patch: { decimals: 1, glyphs: '' } },
+    { key: 'fmt.arrowPace', patch: { decimals: 0, glyphs: 'pace' } }
   ],
+  repo: [
+    { key: 'fmt.repoFull', patch: { mode: 'full' } },
+    { key: 'fmt.repoName', patch: { mode: 'name' } }
+  ],
+  timer: [{ key: 'fmt.timer', patch: {} }],
   emojiScale: [
     { key: 'fmt.cats', patch: { stops: MOOD_STOPS } },
     { key: 'fmt.traffic', patch: { stops: [[0, '🟢'], [50, '🟡'], [75, '🟠'], [90, '🔴']] } },
@@ -3383,6 +4591,25 @@ const COLOR_CHOICES = [
 
 const GRADIENT = { mode: 'gradient', from: '#7ec699', to: '#e06c75', min: 0, max: 100 };
 
+// How a meter segment is drawn. The glyphs in the label are a sample of the
+// form, so the dropdown doubles as its own legend.
+const FORM_CHOICES = [
+  { value: 'text', key: 'form.text', glyphs: '', patch: { widget: 'text' } },
+  { value: 'bar:shapes', key: 'form.bar', glyphs: '▰▰▱', patch: { widget: 'bar', barStyle: 'shapes' } },
+  { value: 'bar:blocks', key: 'form.bar', glyphs: '██░', patch: { widget: 'bar', barStyle: 'blocks' } },
+  { value: 'bar:dots', key: 'form.bar', glyphs: '●●○', patch: { widget: 'bar', barStyle: 'dots' } },
+  { value: 'bar:braille', key: 'form.bar', glyphs: '⣿⣿⣀', patch: { widget: 'bar', barStyle: 'braille' } },
+  { value: 'bar:smooth', key: 'form.bar', glyphs: '█▋', patch: { widget: 'bar', barStyle: 'smooth' } },
+  { value: 'bar:ascii', key: 'form.bar', glyphs: '[=-]', patch: { widget: 'bar', barStyle: 'ascii' } },
+  { value: 'gauge', key: 'form.gauge', glyphs: '◔', patch: { widget: 'gauge' } },
+  { value: 'pace', key: 'form.pace', glyphs: '▀▀', patch: { widget: 'pace' } }
+];
+
+function formValue(segment) {
+  const widget = segment.widget || 'text';
+  return widget === 'bar' ? 'bar:' + (segment.barStyle || 'shapes') : widget;
+}
+
 function sameValue(a, b) {
   if (typeof a === 'number' || typeof b === 'number') return (Number(a) || 0) === (Number(b) || 0);
   if (typeof a === 'boolean' || typeof b === 'boolean') return Boolean(a) === Boolean(b);
@@ -3401,27 +4628,38 @@ function activeFormatChoice(segment) {
   return index === -1 ? 0 : index;
 }
 
+// The catalogue's colours are written for the default palette; these return
+// them as the active palette has them.
+const inPalette = spec => recolor(spec, 'default', getState().palette);
+
 function activeColorChoice(segment) {
   const fallback = (CATALOG_BY_ID[segment.id] || {}).color;
-  if (fallback && JSON.stringify(fallback) === JSON.stringify(segment.color)) return 'default';
+  if (fallback && JSON.stringify(inPalette(fallback)) === JSON.stringify(segment.color)) return 'default';
   const color = segment.color || {};
   if (color.mode === 'gradient') return 'gradient';
   if (color.mode === 'static') return 'static';
-  if (JSON.stringify(color.stops) === JSON.stringify(USAGE.stops)) return 'usage';
-  if (JSON.stringify(color.stops) === JSON.stringify(INVERSE.stops)) return 'inverse';
+  if (JSON.stringify(color.stops) === JSON.stringify(inPalette(USAGE).stops)) return 'usage';
+  if (JSON.stringify(color.stops) === JSON.stringify(inPalette(INVERSE).stops)) return 'inverse';
   return 'default';
 }
 
 function colorFor(choiceId, segment) {
-  if (choiceId === 'usage') return { ...USAGE };
-  if (choiceId === 'inverse') return { ...INVERSE };
-  if (choiceId === 'gradient') return { ...GRADIENT };
+  const text = paletteById(getState().palette).colors.text;
+  if (choiceId === 'usage') return inPalette(USAGE);
+  if (choiceId === 'inverse') return inPalette(INVERSE);
+  if (choiceId === 'gradient') return inPalette(GRADIENT);
   if (choiceId === 'static') {
     const current = segment.color || {};
-    return { mode: 'static', value: current.mode === 'static' ? current.value : '#c8ccd4' };
+    return { mode: 'static', value: current.mode === 'static' ? current.value : text };
   }
-  return { ...((CATALOG_BY_ID[segment.id] || {}).color || { mode: 'static', value: '#c8ccd4' }) };
+  return inPalette({ ...((CATALOG_BY_ID[segment.id] || {}).color || { mode: 'static', value: '#c8ccd4' }) });
 }
+
+// Adds a class to a node built elsewhere; the row layout places its cells by class.
+const tag = (node, className) => {
+  node.className = node.className ? node.className + ' ' + className : className;
+  return node;
+};
 
 const select = (options, selected, onChange) => {
   const node = el('select', { onchange: event => onChange(event.target.value) });
@@ -3499,6 +4737,9 @@ function mount() {
     separators: document.getElementById('separators'),
     dimSeparator: document.getElementById('dim-separator'),
     lineCount: document.getElementById('line-count'),
+    palette: document.getElementById('palette'),
+    preset: document.getElementById('preset'),
+    presetUndo: document.getElementById('preset-undo'),
     sort: document.getElementById('sort'),
     clearAll: document.getElementById('clear-all'),
     addBlock: document.getElementById('add-block'),
@@ -3517,11 +4758,21 @@ function mount() {
     cheatSvg: document.getElementById('cheat-svg'),
     cheatCopy: document.getElementById('cheat-copy'),
     installPath: document.getElementById('install-path'),
+    usageLog: document.getElementById('usage-log'),
+    usageLogPath: document.getElementById('usage-log-path'),
+    usageLogField: document.getElementById('usage-log-field'),
     installCommand: document.getElementById('install-command'),
     verifyCommand: document.getElementById('verify-command'),
     shellName: document.getElementById('shell-name'),
     copyScript: document.getElementById('copy-script'),
     copyCommand: document.getElementById('copy-command'),
+    hostInstall: document.getElementById('host-install'),
+    manualInstall: document.getElementById('manual-install'),
+    osSwitch: document.getElementById('os-switch'),
+    installPathField: document.getElementById('install-path-field'),
+    hostTarget: document.getElementById('host-target'),
+    hostInstallBtn: document.getElementById('host-install-btn'),
+    hostInstallStatus: document.getElementById('host-install-status'),
     osButtons: Array.from(document.querySelectorAll('.os')),
     langButtons: Array.from(document.querySelectorAll('.lang')),
     snippet: document.getElementById('settings-snippet'),
@@ -3533,12 +4784,18 @@ function mount() {
   };
 
   const refresh = () => {
+    // The preview takes on the palette's background, so a light palette is
+    // judged on a light terminal.
+    const pal = paletteById(getState().palette);
+    dom.preview.style.background = pal.bg || '';
+    dom.preview.style.color = pal.bg ? pal.colors.text : '';
     renderPreview(dom.preview, dom.readout);
     renderExport(dom);
   };
 
   const rebuild = () => {
     applyStaticStrings(dom);
+    syncControls(dom);
     renderSeparators(dom);
     renderCatalog(dom, rebuild);
     renderRows(dom, rebuild);
@@ -3562,6 +4819,57 @@ function mount() {
 
   dom.sort.addEventListener('change', () => {
     applySort(dom.sort.value);
+    rebuild();
+  });
+
+  dom.palette.addEventListener('change', () => {
+    const current = getState();
+    const next = paletteById(dom.palette.value);
+    patch({
+      segments: applyPalette(current.segments, current.palette, next.id),
+      palette: next.id,
+      meterTrack: next.colors.track,
+      meterElapsed: next.colors.elapsed
+    });
+    rebuild();
+  });
+
+  // Applying a preset replaces the layout, so the one before it is kept until
+  // the next change — long enough to take it back, short enough not to
+  // resurrect a stale layout later.
+  let undoSnapshot = null;
+  const showUndo = on => { dom.presetUndo.hidden = !on; };
+  subscribe(() => {
+    if (undoSnapshot && !undoSnapshot.fresh) {
+      undoSnapshot = null;
+      showUndo(false);
+    }
+    if (undoSnapshot) undoSnapshot.fresh = false;
+  });
+
+  dom.preset.addEventListener('change', () => {
+    const preset = PRESETS_BY_ID[dom.preset.value];
+    dom.preset.value = '';
+    if (!preset) return;
+    const current = getState();
+    const snapshot = {
+      segments: current.segments,
+      lineCount: current.lineCount,
+      fresh: true
+    };
+    const layout = presetLayout(preset, current.palette);
+    undoSnapshot = snapshot;
+    patch({ segments: layout.segments, lineCount: layout.lineCount, sort: 'manual' });
+    showUndo(true);
+    rebuild();
+  });
+
+  dom.presetUndo.addEventListener('click', () => {
+    if (!undoSnapshot) return;
+    const { segments, lineCount } = undoSnapshot;
+    undoSnapshot = null;
+    showUndo(false);
+    patch({ segments, lineCount, sort: 'manual' });
     rebuild();
   });
 
@@ -3589,9 +4897,8 @@ function mount() {
   subscribe(() => refresh());
 
   const state = getState();
-  dom.dimSeparator.checked = state.dimSeparator;
-  dom.lineCount.value = String(state.lineCount);
   dom.sort.value = state.sort;
+  showUndo(false);
   for (const [key, input, output] of dom.sliders) {
     input.value = String(state.preview[key]);
     output.textContent = state.preview[key] + '%';
@@ -3617,9 +4924,71 @@ function applyStaticStrings(dom) {
   dom.langButtons.forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.lang === current));
   });
+
+  // Option labels come from the string table, so both pickers are refilled
+  // whenever the language changes.
+  dom.palette.replaceChildren(...PALETTES.map(p =>
+    el('option', { value: p.id, text: p.name || tt('palette.default') })));
+  dom.preset.replaceChildren(
+    el('option', { value: '', text: tt('preset.pick') }),
+    ...PRESETS.map(p => el('option', { value: p.id, text: tt('preset.' + p.id) })));
+  dom.preset.value = '';
   if (document.documentElement && document.documentElement.setAttribute) {
     document.documentElement.setAttribute('lang', current);
   }
+}
+
+// Header controls that an import or a preset can change behind their back.
+function syncControls(dom) {
+  const state = getState();
+  dom.dimSeparator.checked = state.dimSeparator;
+  dom.lineCount.value = String(state.lineCount);
+  dom.palette.value = paletteById(state.palette).id;
+}
+
+function formCell(segment) {
+  const kinds = widgetsFor(segment);
+  if (kinds.length < 2) return el('span', { class: 'row__form' });
+
+  const cells = el('input', {
+    class: 'row__cells',
+    type: 'number',
+    min: '2',
+    max: String(MAX_CELLS),
+    value: String(cellCount(segment)),
+    title: tt('row.cells'),
+    'aria-label': tt('row.cellsAria', { id: segment.id }),
+    oninput: event => {
+      const n = Number(event.target.value);
+      if (!Number.isFinite(n) || n < 1) return;
+      segment.cells = Math.max(1, Math.min(MAX_CELLS, Math.round(n)));
+      commit();
+    }
+  });
+  const showCells = () => {
+    cells.hidden = segment.widget !== 'bar' && segment.widget !== 'pace';
+  };
+  showCells();
+
+  const choices = FORM_CHOICES.filter(choice => kinds.indexOf(choice.patch.widget) !== -1);
+  const picker = select(
+    choices.map(choice => ({
+      value: choice.value,
+      // Glyphs first: in a narrow column they are what stays visible.
+      label: (choice.glyphs ? choice.glyphs + ' ' : '') + tt(choice.key)
+    })),
+    formValue(segment),
+    value => {
+      const choice = FORM_CHOICES.find(c => c.value === value);
+      if (!choice) return;
+      Object.assign(segment, choice.patch);
+      showCells();
+      commit();
+    }
+  );
+  picker.setAttribute('aria-label', tt('row.formAria', { id: segment.id }));
+
+  return el('div', { class: 'row__form' }, [picker, cells]);
 }
 
 function applySort(mode) {
@@ -3753,7 +5122,7 @@ function renderRows(dom, rebuild) {
     swatch.hidden = colorId !== 'static';
 
     // Blocks carry their own text; catalogue segments get a format dropdown.
-    const contentCell = block
+    const contentCell = tag(block
       ? el('input', {
           class: 'row__block',
           type: 'text',
@@ -3774,7 +5143,7 @@ function renderRows(dom, rebuild) {
                 commit();
               }
             )
-          : el('span', { class: 'row__group', text: (segment.format || {}).type || 'text' }));
+          : el('span', { class: 'row__group', text: (segment.format || {}).type || 'text' })), 'row__content');
 
     const labelInput = el('input', {
       class: 'row__label',
@@ -3821,8 +5190,9 @@ function renderRows(dom, rebuild) {
       }),
 
       contentCell,
+      formCell(segment),
 
-      select(
+      tag(select(
         COLOR_CHOICES.map(choice => ({ value: choice.id, label: tt(choice.key) })),
         colorId,
         value => {
@@ -3831,16 +5201,16 @@ function renderRows(dom, rebuild) {
           if (value === 'static') swatch.value = segment.color.value;
           commit();
         }
-      ),
+      ), 'row__color'),
 
-      select(
+      tag(select(
         Array.from({ length: state.lineCount }, (_, i) => ({ value: String(i), label: tt('row.line', { n: i + 1 }) })),
         String(Math.min(segment.line || 0, state.lineCount - 1)),
         value => {
           segment.line = Number(value);
           commit();
         }
-      ),
+      ), 'row__line'),
 
       swatch,
       labelInput,

@@ -135,7 +135,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
   font-size: 13.5px;
   line-height: 1.75;
   overflow-x: auto;
-  white-space: nowrap;
+  /* pre, not nowrap: the blank cells of a smooth bar must not collapse. */
+  white-space: pre;
   font-variant-numeric: tabular-nums;
 }
 
@@ -283,17 +284,44 @@ button, select, input, textarea { font: inherit; color: inherit; }
 
 /* ---------- builder ---------- */
 
-.rows { display: flex; flex-direction: column; gap: 7px; }
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  container: rows / inline-size;
+}
 
 .row {
   display: grid;
-  grid-template-columns: auto minmax(96px, 1fr) auto minmax(88px, 1fr) minmax(88px, 1fr) minmax(72px, .7fr) auto minmax(84px, .9fr) auto;
+  grid-template-columns: auto minmax(96px, 1fr) auto minmax(88px, 1fr) minmax(104px, 1fr) minmax(88px, 1fr) minmax(72px, .7fr) auto minmax(84px, .9fr) auto;
   align-items: center;
   gap: 8px;
   padding: 7px 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
+}
+
+/* A narrow builder panel cannot fit every control on one line, so each row
+   folds into two: what the segment shows on top, how it looks underneath. */
+@container rows (max-width: 720px) {
+  .row {
+    grid-template-columns: auto 44px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas:
+      "grip name name content form toggle"
+      "grip emoji color line label swatch";
+    row-gap: 6px;
+  }
+  .row__grip { grid-area: grip; }
+  .row__name { grid-area: name; }
+  .row__emoji { grid-area: emoji; }
+  .row__content { grid-area: content; }
+  .row__form { grid-area: form; }
+  .row__color { grid-area: color; }
+  .row__line { grid-area: line; }
+  .row__swatch { grid-area: swatch; }
+  .row__label { grid-area: label; }
+  .row__toggle { grid-area: toggle; }
 }
 
 .row--dragging { opacity: .45; }
@@ -345,6 +373,25 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .control input[type="number"] {
   width: 100%;
   padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+/* Display form plus, for bars, the cell count beside it. */
+.row__form {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.row__form select { min-width: 0; }
+
+.row__cells {
+  flex: 0 0 46px;
+  width: 46px;
+  padding: 4px 4px;
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface-2);
@@ -475,6 +522,11 @@ button, select, input, textarea { font: inherit; color: inherit; }
   flex-direction: column;
   gap: 7px;
 }
+
+/* The manual steps keep being flex items of .install; the host block is a
+   column of its own, shown instead of them when an editor hosts the page. */
+#manual-install { display: contents; }
+#host-install { display: flex; flex-direction: column; gap: 7px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

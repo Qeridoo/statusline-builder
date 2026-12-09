@@ -102,7 +102,17 @@ export function cheatsheetGeometry(config, payload, measure, opts = {}) {
         x += separatorWidth;
       }
       const width = mono(part.text);
-      parts.push({ text: part.text, x, width, hex: part.hex || THEME.ink, segment: part.segment });
+      // A graph keeps its runs, each placed after the text that precedes it,
+      // so the cheat sheet shows the bar's track and the pace bar's halves.
+      let offset = x;
+      const runs = (part.runs || []).length > 1
+        ? part.runs.map(run => {
+            const placed = { text: run.text, x: offset, width: mono(run.text), hex: run.hex || THEME.ink, bg: run.bg };
+            offset += placed.width;
+            return placed;
+          })
+        : null;
+      parts.push({ text: part.text, x, width, hex: part.hex || THEME.ink, segment: part.segment, runs });
       x += width;
     });
     return { parts, width: x };
@@ -176,8 +186,14 @@ export function buildCheatsheetSvg(config, payload, measure, opts = {}) {
     const baseline = firstBaseline + index * statusRowHeight;
     out.push('<g font-family="ui-monospace, Cascadia Code, Consolas, monospace" font-size="' + LAYOUT.lineSize + '">');
     for (const part of row.parts) {
-      out.push('<text x="' + round(originX + part.x) + '" y="' + round(baseline) + '" fill="' + part.hex +
-        '" xml:space="preserve">' + escapeXml(part.text) + '</text>');
+      for (const run of part.runs || [part]) {
+        if (run.bg) {
+          out.push('<rect x="' + round(originX + run.x) + '" y="' + round(baseline - LAYOUT.lineSize * 0.86) +
+            '" width="' + round(run.width) + '" height="' + round(LAYOUT.lineSize * 1.12) + '" fill="' + run.bg + '"/>');
+        }
+        out.push('<text x="' + round(originX + run.x) + '" y="' + round(baseline) + '" fill="' + run.hex +
+          '" xml:space="preserve">' + escapeXml(run.text) + '</text>');
+      }
     }
     out.push('</g>');
   });
