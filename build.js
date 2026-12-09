@@ -19,6 +19,7 @@ export const MODULES = [
   'derive.js',
   'color.js',
   'catalog.js',
+  'presets.js',
   'render.js',
   'cheatsheet.js',
   'runtime.js',

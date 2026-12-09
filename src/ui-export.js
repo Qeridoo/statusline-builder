@@ -88,6 +88,10 @@ export function previewPayload() {
   // "now". Anchor them to the current clock so the preview stays meaningful.
   base.rate_limits.five_hour.resets_at = Math.round((now + 4.9 * HOUR) / 1000);
   base.rate_limits.seven_day.resets_at = Math.round((now + 4.2 * 24 * HOUR) / 1000);
+  if (base.rate_limits.spend_limit) {
+    base.rate_limits.spend_limit.resets_at = Math.round((now + 12 * 24 * HOUR) / 1000);
+  }
+  if (base.prompt_cache) base.prompt_cache.expires_at = Math.round((now + 0.6 * HOUR) / 1000);
   return base;
 }
 
@@ -182,6 +186,10 @@ export function importConfig(text) {
     separators: config.separators,
     dimSeparator: config.dimSeparator,
     lineCount: config.lineCount,
+    meterTrack: config.meterTrack,
+    meterElapsed: config.meterElapsed,
+    usageLog: Boolean(config.usageLog),
+    usageLogPath: config.usageLog || getState().usageLogPath,
     sort: 'manual'
   });
   return config;
@@ -290,6 +298,11 @@ export function mountExport(dom, rebuild) {
   });
 
   dom.installPath.addEventListener('input', () => patch({ installPath: dom.installPath.value }));
+
+  if (dom.usageLog) {
+    dom.usageLog.addEventListener('change', () => patch({ usageLog: dom.usageLog.checked }));
+    dom.usageLogPath.addEventListener('input', () => patch({ usageLogPath: dom.usageLogPath.value }));
+  }
 }
 
 export function renderExport(dom) {
@@ -338,7 +351,13 @@ export function renderExport(dom) {
   });
 
   if (document.activeElement !== dom.installPath) dom.installPath.value = installPath;
-  dom.snippet.value = generateSettingsSnippet(installPath, os);
+  if (dom.usageLog) {
+    const { usageLog, usageLogPath } = getState();
+    dom.usageLog.checked = Boolean(usageLog);
+    dom.usageLogField.hidden = !usageLog;
+    if (document.activeElement !== dom.usageLogPath) dom.usageLogPath.value = usageLogPath;
+  }
+  dom.snippet.value = generateSettingsSnippet(installPath, os, toConfig());
   if (dom.installCommand) dom.installCommand.value = writeToFileCommand(os, installPath);
   if (dom.verifyCommand) dom.verifyCommand.value = verifyCommand(os, installPath);
   if (dom.shellName) dom.shellName.textContent = SHELL_NAMES[os] || 'Terminal';

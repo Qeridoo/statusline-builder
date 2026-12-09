@@ -2,17 +2,29 @@
 // plus the readers that turn any of those back into a config.
 
 import { RUNTIME_SOURCE } from './runtime.js';
-import { CATALOG_BY_ID, isBlock } from './catalog.js';
-import { DEFAULT_SEPARATOR } from './render.js';
+import { CATALOG_BY_ID, isBlock, upgradeSegment } from './catalog.js';
+import { DEFAULT_SEPARATOR, DEFAULT_TRACK, DEFAULT_ELAPSED, cellCount } from './render.js';
 import { tt, lang } from './i18n.js';
 
 const SEGMENT_KEYS = [
   'id', 'label', 'emoji', 'source', 'format', 'showLabel', 'showEmoji',
-  'line', 'color', 'hideValues', 'scaleMap', 'bold', 'dim', 'group'
+  'line', 'color', 'hideValues', 'scaleMap', 'bold', 'dim', 'group',
+  'widget', 'barStyle', 'cells', 'window'
 ];
+
+const HEX = /^#[0-9a-f]{6}$/i;
 
 export const DEFAULT_INSTALL_PATH = 'C:/Users/<user>/.claude/statusline.js';
 export const MAX_LINES = 3;
+export const DEFAULT_USAGE_LOG = '~/.claude/usage-log.jsonl';
+
+// false, or the file the script appends the rate limits to. true stands for
+// the default file, so a hand-written config can just switch it on.
+export function normaliseUsageLog(value) {
+  if (value === true) return DEFAULT_USAGE_LOG;
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  return false;
+}
 
 export function normaliseConfig(config) {
   const c = config || {};
@@ -29,6 +41,10 @@ export function normaliseConfig(config) {
     separators,
     dimSeparator: c.dimSeparator !== false,
     lineCount: Math.max(1, Math.min(MAX_LINES, Number(c.lineCount) || 1)),
+    // The unfilled part of a bar, and the time-passed half of a pace bar.
+    meterTrack: HEX.test(String(c.meterTrack)) ? c.meterTrack : DEFAULT_TRACK,
+    meterElapsed: HEX.test(String(c.meterElapsed)) ? c.meterElapsed : DEFAULT_ELAPSED,
+    usageLog: normaliseUsageLog(c.usageLog),
     segments: (c.segments || []).map(segment => {
       const out = {};
       for (const key of SEGMENT_KEYS) {
@@ -77,7 +93,7 @@ export function parseConfigJson(text) {
     if (!segment.source && !base.source) {
       throw new Error(tt('err.noSource', { id: segment.id || index }));
     }
-    return { ...base, ...segment };
+    return upgradeSegment({ ...base, ...segment });
   });
 
   return { ...normaliseConfig({ ...parsed, segments }), segments };
@@ -158,13 +174,31 @@ const PROMPT_TEXT = {
     derived: fn => 'abgeleitet über `' + fn + '`',
     field: path => 'Feld `' + path + '`',
     rulesHead: '## Regeln',
+    form: 'Form',
+    forms: {
+      bar: (style, cells) => 'Balken `' + style + '` mit ' + cells + ' Zellen vor dem Wert',
+      gauge: () => 'Füllstands-Glyphe ○◔◑◕● vor dem Wert',
+      pace: (style, cells, window) => 'Tempo-Balken über `rate_limits.' + window + '`, ' + cells +
+        ' Zellen `▀`: Vordergrund = verbraucht, Hintergrund = verstrichene Zeit des Fensters'
+    },
     rules: [
       '- Fehlt ein Feld im Payload, entfällt das Segment stillschweigend — niemals `null` oder leere Slots drucken.',
       '- Segmente mit fester Quelle (`fester Text`) werden immer gedruckt, sie dienen als Blocktrenner.',
       '- `resets_at` kann Epoch-Sekunden, Millisekunden oder ISO-String sein; alle drei abfangen.',
-      '- Es gibt nur die Buckets `rate_limits.five_hour` und `rate_limits.seven_day`.',
-      '- Farben als Truecolor (`ESC[38;2;r;g;bm`), am Ende jedes Segments zurücksetzen.',
+      '- Rate-Limit-Buckets: `rate_limits.five_hour`, `rate_limits.seven_day` und hinter einem Gateway `rate_limits.spend_limit`.',
+      '- `workspace.repo` ist ein Objekt `{ host, owner, name }`, kein String.',
+      '- `prompt_cache` nur auswerten, wenn `caching_observed` true ist; kalt heißt `warm` false.',
+      '- Farben als Truecolor (`ESC[38;2;r;g;bm`), am Ende jedes Segments zurücksetzen. Balken: ungefüllte Zellen in ' +
+        'der Spurfarbe; beim Tempo-Balken zusätzlich Hintergrund `ESC[48;2;r;g;bm`.',
       '- Das ganze Rendering in try/catch; im Fehlerfall nur Modell und Verzeichnis ausgeben.'
+    ],
+    usageHead: '## Limit-Log',
+    usage: path => [
+      'Nach der Ausgabe pro Aufruf eine JSON-Zeile an `' + path + '` anhängen — nur wenn `rate_limits` da ist,',
+      '`~` steht auch unter Windows für das Home-Verzeichnis. Format:',
+      '`{ ts, five: { p, r }, seven: { p, r }, model, ctx, repo, v }` mit `p` = `used_percentage`, `r` = `resets_at`;',
+      'hinter einem Gateway zusätzlich `spend: { p, r }`. Ab 5 MB die Datei nach `*.1.jsonl` umbenennen.',
+      'Erst die Zeile ausgeben, dann schreiben, alles in try/catch — ein Schreibfehler darf die Statusline nie leeren.'
     ],
     configHead: '## Fertige Konfiguration',
     configIntro: 'Falls du sie direkt übernehmen willst — das ist exakt die Config, die mein Builder erzeugt hat:'
@@ -197,13 +231,31 @@ const PROMPT_TEXT = {
     derived: fn => 'derived via `' + fn + '`',
     field: path => 'field `' + path + '`',
     rulesHead: '## Rules',
+    form: 'Form',
+    forms: {
+      bar: (style, cells) => '`' + style + '` bar of ' + cells + ' cells before the value',
+      gauge: () => 'fill glyph ○◔◑◕● before the value',
+      pace: (style, cells, window) => 'pace bar over `rate_limits.' + window + '`, ' + cells +
+        ' cells of `▀`: foreground = used, background = time passed in the window'
+    },
     rules: [
       '- If a field is missing from the payload, drop the segment silently — never print `null` or an empty slot.',
       '- Segments with a fixed source (`fixed text`) are always printed; they act as block dividers.',
       '- `resets_at` may be epoch seconds, milliseconds or an ISO string; handle all three.',
-      '- There are only the buckets `rate_limits.five_hour` and `rate_limits.seven_day`.',
-      '- Colours as truecolor (`ESC[38;2;r;g;bm`), reset after every segment.',
+      '- Rate-limit buckets: `rate_limits.five_hour`, `rate_limits.seven_day` and, behind a gateway, `rate_limits.spend_limit`.',
+      '- `workspace.repo` is an object `{ host, owner, name }`, not a string.',
+      '- Read `prompt_cache` only when `caching_observed` is true; cold means `warm` is false.',
+      '- Colours as truecolor (`ESC[38;2;r;g;bm`), reset after every segment. Bars: unfilled cells in the ' +
+        'track colour; the pace bar also sets a background, `ESC[48;2;r;g;bm`.',
       '- Wrap the whole render in try/catch; on failure print only the model and the directory.'
+    ],
+    usageHead: '## Limit log',
+    usage: path => [
+      'After printing, append one JSON line per call to `' + path + '` — only when `rate_limits` is present;',
+      '`~` means the home directory on Windows too. Format:',
+      '`{ ts, five: { p, r }, seven: { p, r }, model, ctx, repo, v }` with `p` = `used_percentage`, `r` = `resets_at`;',
+      'behind a gateway also `spend: { p, r }`. Past 5 MB, rename the file to `*.1.jsonl`.',
+      'Print the line first, then write, all inside try/catch — a write error must never blank the status line.'
     ],
     configHead: '## Finished configuration',
     configIntro: 'If you want to take it over directly — this is exactly the config my builder produced:'
@@ -225,7 +277,7 @@ function describeColor(color, L) {
 function describeFormat(format) {
   const f = format || {};
   const bits = [f.type || 'text'];
-  for (const key of ['decimals', 'mode', 'max', 'slice', 'prefix', 'suffix', 'onLabel', 'abbrev']) {
+  for (const key of ['decimals', 'mode', 'max', 'slice', 'prefix', 'suffix', 'onLabel', 'abbrev', 'glyphs']) {
     if (f[key] !== undefined) bits.push(key + '=' + f[key]);
   }
   return bits.join(' ');
@@ -256,6 +308,9 @@ export function generatePrompt(config, opts = {}) {
         L.format + ': ' + describeFormat(s.format),
         L.colour + ': ' + describeColor(s.color, L)
       ];
+      if (s.widget && s.widget !== 'text' && L.forms[s.widget]) {
+        parts.push(L.form + ': ' + L.forms[s.widget](s.barStyle || 'shapes', cellCount(s), s.window));
+      }
       if (s.showEmoji !== false && s.emoji) parts.push(L.emoji + ': ' + s.emoji);
       if (s.showLabel && s.label) parts.push(L.label + ': ' + s.label);
       lines.push('   - ' + parts.join(' · '));
@@ -270,7 +325,7 @@ export function generatePrompt(config, opts = {}) {
     ...L.goal(installPath),
     '',
     '```json',
-    '"statusLine": { "type": "command", "command": "node ' + installPath + '" }',
+    generateSettingsSnippet(installPath, null, cfg),
     '```',
     '',
     L.layoutHead,
@@ -283,6 +338,7 @@ export function generatePrompt(config, opts = {}) {
     '',
     ...L.rules,
     '',
+    ...(cfg.usageLog ? [L.usageHead, '', ...L.usage(cfg.usageLog), ''] : []),
     L.configHead,
     '',
     L.configIntro,
@@ -337,12 +393,28 @@ export function verifyCommand(os, installPath) {
   return 'head -1 ' + posixTarget(path);
 }
 
-export function generateSettingsSnippet(installPath, os) {
+// Values that move with the clock rather than with the conversation. Claude
+// Code redraws the line on events only, so while it sits idle these freeze
+// unless refreshInterval asks for a redraw on a timer.
+const CLOCK_FORMATS = ['countdown', 'timer'];
+const CLOCK_DERIVED = ['evenBurn', 'evenBurn5h', 'pace', 'todayLeft', 'runOut', 'cacheTimer'];
+export const REFRESH_SECONDS = 10;
+
+export function tracksClock(segment) {
+  if (!segment) return false;
+  if (segment.widget === 'pace') return true;
+  if (CLOCK_FORMATS.indexOf((segment.format || {}).type) !== -1) return true;
+  return Boolean(segment.source && segment.source.kind === 'derived' &&
+    CLOCK_DERIVED.indexOf(segment.source.fn) !== -1);
+}
+
+export function generateSettingsSnippet(installPath, os, config) {
   const path = installPath || INSTALL_PATHS[os] || DEFAULT_INSTALL_PATH;
   const shown = os === 'macos' || os === 'linux' ? toPosixPath(path) : path;
-  return JSON.stringify(
-    { statusLine: { type: 'command', command: 'node ' + shellQuote(shown) } },
-    null,
-    2
-  );
+  const segments = (config && config.segments) || [];
+  const statusLine = { type: 'command', command: 'node ' + shellQuote(shown) };
+  if (segments.some(tracksClock)) statusLine.refreshInterval = REFRESH_SECONDS;
+  // The line shows the vim mode itself, so the built-in indicator would repeat it.
+  if (segments.some(s => s && s.id === 'vim_mode')) statusLine.hideVimModeIndicator = true;
+  return JSON.stringify({ statusLine }, null, 2);
 }

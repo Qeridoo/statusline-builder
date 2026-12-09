@@ -1,8 +1,8 @@
 // One state object, one persistence key, one notification channel.
 
-import { CATALOG_BY_ID, REFERENCE_ORDER, isBlock } from './catalog.js';
-import { DEFAULT_INSTALL_PATH, MAX_LINES, INSTALL_PATHS } from './generate.js';
-import { DEFAULT_SEPARATOR } from './render.js';
+import { CATALOG_BY_ID, REFERENCE_ORDER, isBlock, upgradeSegment } from './catalog.js';
+import { DEFAULT_INSTALL_PATH, MAX_LINES, INSTALL_PATHS, DEFAULT_USAGE_LOG } from './generate.js';
+import { DEFAULT_SEPARATOR, DEFAULT_TRACK, DEFAULT_ELAPSED } from './render.js';
 import { detectLang, setLang, LANGS } from './i18n.js';
 
 const KEY = 'statusline-builder:v1';
@@ -29,9 +29,15 @@ export function defaultState() {
     separators: Array.from({ length: MAX_LINES }, () => DEFAULT_SEPARATOR),
     dimSeparator: true,
     lineCount: 1,
+    palette: 'default',
+    meterTrack: DEFAULT_TRACK,
+    meterElapsed: DEFAULT_ELAPSED,
     sort: 'manual',
     preview: { ctx: 10, fiveHour: 1, sevenDay: 32 },
     installPath: INSTALL_PATHS[os] || DEFAULT_INSTALL_PATH,
+    // The path is kept while the log is off, so switching it back on restores it.
+    usageLog: false,
+    usageLogPath: DEFAULT_USAGE_LOG,
     tab: 'script',
     loadDraft: ''
   };
@@ -44,7 +50,7 @@ function rehydrate(segments) {
   if (!Array.isArray(segments)) return defaultState().segments;
   return segments
     .filter(s => s && (isBlock(s) || CATALOG_BY_ID[s.id]))
-    .map(s => (isBlock(s) ? { ...s } : { ...CATALOG_BY_ID[s.id], ...s }));
+    .map(s => (isBlock(s) ? { ...s } : upgradeSegment({ ...CATALOG_BY_ID[s.id], ...s })));
 }
 
 function normaliseSeparators(stored, fallback) {
@@ -120,6 +126,9 @@ export function toConfig() {
     separator: s.separator,
     separators: s.separators,
     dimSeparator: s.dimSeparator,
-    lineCount: s.lineCount
+    lineCount: s.lineCount,
+    meterTrack: s.meterTrack,
+    meterElapsed: s.meterElapsed,
+    usageLog: s.usageLog ? (s.usageLogPath || DEFAULT_USAGE_LOG) : false
   };
 }
